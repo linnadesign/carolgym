@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   addDoc,
@@ -11,23 +11,24 @@ import {
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
-import {
-  AlertCircle,
-  BarChart3,
-  Dumbbell,
-  ExternalLink,
-  Footprints,
-  LogIn,
-  Scale,
-  Settings,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { AlertCircle, ExternalLink, LogIn, X } from 'lucide-react';
 import { DashboardView } from './components/DashboardView';
 import { GymView } from './components/GymView';
+import {
+  BrandFlowerIcon,
+  CameraPhotoIcon,
+  GymNavIcon,
+  HomeNavIcon,
+  PlusFabIcon,
+  RunningNavIcon,
+  SettingsSlidersIcon,
+  WeightNavIcon,
+} from './components/Icons';
+import { PhotoRunModal } from './components/PhotoRunModal';
 import { RunningView } from './components/RunningView';
 import { SettingsView } from './components/SettingsView';
 import { WeightView } from './components/WeightView';
+import { INITIAL_RUNS, INITIAL_WORKOUTS } from './data/initialHistory';
 import {
   auth,
   db,
@@ -38,25 +39,7 @@ import {
   signInWithGoogle,
   signOutUser,
 } from './firebase';
-import type {
-  CustomExercise,
-  MuscleGroup,
-  Run,
-  StravaConfig,
-  TabId,
-  WeightEntry,
-  Workout,
-} from './types';
-import { generateDemoDataset } from './utils/demoData';
-import { exchangeStravaCode, fetchStravaRuns } from './utils/strava';
-
-const TABS: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'dashboard', label: 'Tablero', icon: BarChart3 },
-  { id: 'gym', label: 'Gym', icon: Dumbbell },
-  { id: 'running', label: 'Running', icon: Footprints },
-  { id: 'weight', label: 'Peso', icon: Scale },
-  { id: 'settings', label: 'Ajustes', icon: Settings },
-];
+import type { RoutineId, Run, TabId, UserSettings, WeightEntry, Workout } from './types';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -64,26 +47,24 @@ export default function App() {
   const [authFallbackVisible, setAuthFallbackVisible] = useState(false);
 
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
-  const [openNewWorkout, setOpenNewWorkout] = useState(false);
+  const [quickModalOpen, setQuickModalOpen] = useState(false);
+  const [photoModalOpen, setPhotoModalOpen] = useState(false);
+  const [startRoutineSignal, setStartRoutineSignal] = useState<RoutineId | null>(null);
 
   const [workouts, setWorkouts] = useState<Workout[]>([]);
   const [runs, setRuns] = useState<Run[]>([]);
   const [weights, setWeights] = useState<WeightEntry[]>([]);
-  const [customExercises, setCustomExercises] = useState<CustomExercise[]>([]);
-  const [stravaConfig, setStravaConfig] = useState<StravaConfig | null>(null);
+  const [userSettings, setUserSettings] = useState<UserSettings | null>(null);
+  const [dataLoaded, setDataLoaded] = useState(false);
+  const [importingHistory, setImportingHistory] = useState(false);
 
-  const [demoMode, setDemoMode] = useState(false);
-  const [syncingStrava, setSyncingStrava] = useState(false);
   const [banner, setBanner] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
-  const handledStravaCodeRef = useRef<string | null>(null);
-
-  const demoData = useMemo(() => generateDemoDataset(), []);
 
   const showToast = useCallback((type: 'error' | 'success', text: string) => {
     setBanner({ type, text });
   }, []);
 
-  // Auth + scoped Firestore listeners
+  // Scoped Firestore listeners ONLY when authenticated
   useEffect(() => {
     let unsubs: Unsubscribe[] = [];
 
@@ -101,13 +82,17 @@ export default function App() {
         setWorkouts([]);
         setRuns([]);
         setWeights([]);
-        setCustomExercises([]);
-        setStravaConfig(null);
+        setUserSettings(null);
+        setDataLoaded(false);
         return;
       }
 
-      setDemoMode(false);
       const uid = currentUser.uid;
+      let loadedCount = 0;
+      const markLoaded = () => {
+        loadedCount += 1;
+        if (loadedCount >= 3) setDataLoaded(true);
+      };
 
       const uWorkouts = onSnapshot(
         query(collection(db, 'workouts'), where('ownerId', '==', uid)),
@@ -115,9 +100,10 @@ export default function App() {
           const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Workout, 'id'>) }));
           items.sort((a, b) => b.date.localeCompare(a.date));
           setWorkouts(items);
+          markLoaded();
         },
         (err) => {
-          showToast('error', 'No se pudieron cargar los entrenamientos. Revisa permisos de la base de datos.');
+          showToast('error', 'No se pudieron cargar los entrenos.');
           try {
             handleFirestoreError(err, OperationType.LIST, 'workouts');
           } catch {
@@ -132,6 +118,7 @@ export default function App() {
           const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Run, 'id'>) }));
           items.sort((a, b) => b.date.localeCompare(a.date));
           setRuns(items);
+          markLoaded();
         },
         (err) => {
           try {
@@ -151,6 +138,7 @@ export default function App() {
           }));
           items.sort((a, b) => b.date.localeCompare(a.date));
           setWeights(items);
+          markLoaded();
         },
         (err) => {
           try {
@@ -161,41 +149,21 @@ export default function App() {
         }
       );
 
-      const uCustom = onSnapshot(
-        query(collection(db, 'customExercises'), where('ownerId', '==', uid)),
+      const uSettings = onSnapshot(
+        doc(db, 'userSettings', uid),
         (snap) => {
-          setCustomExercises(
-            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CustomExercise, 'id'>) }))
-          );
+          setUserSettings(snap.exists() ? (snap.data() as UserSettings) : null);
         },
         (err) => {
           try {
-            handleFirestoreError(err, OperationType.LIST, 'customExercises');
+            handleFirestoreError(err, OperationType.GET, `userSettings/${uid}`);
           } catch {
             // logged
           }
         }
       );
 
-      const uStrava = onSnapshot(
-        doc(db, 'stravaConfigs', uid),
-        (snap) => {
-          if (snap.exists()) {
-            setStravaConfig(snap.data() as StravaConfig);
-          } else {
-            setStravaConfig(null);
-          }
-        },
-        (err) => {
-          try {
-            handleFirestoreError(err, OperationType.GET, `stravaConfigs/${uid}`);
-          } catch {
-            // logged
-          }
-        }
-      );
-
-      unsubs = [uWorkouts, uRuns, uWeights, uCustom, uStrava];
+      unsubs = [uWorkouts, uRuns, uWeights, uSettings];
     });
 
     return () => {
@@ -206,9 +174,7 @@ export default function App() {
 
   const handleGoogleSignIn = useCallback(async (): Promise<User | null> => {
     try {
-      if (isEmbeddedIframe()) {
-        setAuthFallbackVisible(true);
-      }
+      if (isEmbeddedIframe()) setAuthFallbackVisible(true);
       const signedIn = await signInWithGoogle();
       setAuthFallbackVisible(false);
       return signedIn;
@@ -222,12 +188,7 @@ export default function App() {
       ) {
         setAuthFallbackVisible(true);
       }
-      showToast(
-        'error',
-        code === 'auth/unauthorized-domain'
-          ? 'Dominio aún propagándose en inicio de sesión. Espera unos segundos y recarga.'
-          : 'No se pudo completar el inicio de sesión con Google.'
-      );
+      showToast('error', 'No se pudo completar el inicio de sesión con Google.');
       return null;
     }
   }, [showToast]);
@@ -241,144 +202,74 @@ export default function App() {
     return signed;
   }, [handleGoogleSignIn]);
 
-  // Save Strava config
-  const handleSaveStravaConfig = useCallback(
-    async (patch: Partial<StravaConfig>) => {
+  const handleSaveSettings = useCallback(
+    async (patch: Partial<UserSettings>) => {
       const current = await requireSignedInUser();
       const now = new Date().toISOString();
-      const payload: StravaConfig = {
-        ...(stravaConfig || {}),
-        ...patch,
-        ownerId: current.uid,
-        updatedAt: now,
-      };
-      // Remove undefined fields for Firestore
       const clean = Object.fromEntries(
-        Object.entries(payload).filter(([, v]) => v !== undefined)
+        Object.entries({
+          ...(userSettings || {}),
+          ...patch,
+          ownerId: current.uid,
+          updatedAt: now,
+        }).filter(([, v]) => v !== undefined)
       );
       try {
-        await setDoc(doc(db, 'stravaConfigs', current.uid), clean, { merge: true });
+        await setDoc(doc(db, 'userSettings', current.uid), clean, { merge: true });
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `stravaConfigs/${current.uid}`);
+        handleFirestoreError(err, OperationType.WRITE, `userSettings/${current.uid}`);
       }
     },
-    [requireSignedInUser, stravaConfig]
+    [requireSignedInUser, userSettings]
   );
 
-  // Import runs (deduplicating by stravaId)
-  const handleImportRuns = useCallback(
-    async (incoming: Omit<Run, 'id' | 'ownerId' | 'createdAt'>[]): Promise<number> => {
-      const current = await requireSignedInUser();
-      const existingStravaIds = new Set(runs.map((r) => r.stravaId).filter(Boolean));
-      let added = 0;
-      const now = new Date().toISOString();
+  // Import Carol's real August–December history into Firestore (deduplicated by date+title)
+  const handleImportInitialHistory = useCallback(async () => {
+    const current = await requireSignedInUser();
+    setImportingHistory(true);
+    try {
+      const existingRunKeys = new Set(runs.map((r) => `${r.date}|${r.distanceKm}`));
+      const existingWorkoutKeys = new Set(workouts.map((w) => `${w.date}|${w.title}`));
+      let addedRuns = 0;
+      let addedWorkouts = 0;
 
-      for (const run of incoming) {
-        if (run.stravaId && existingStravaIds.has(run.stravaId)) continue;
+      for (const r of INITIAL_RUNS) {
+        const key = `${r.date}|${r.distanceKm}`;
+        if (existingRunKeys.has(key)) continue;
         const clean = Object.fromEntries(
-          Object.entries({
-            ...run,
-            ownerId: current.uid,
-            createdAt: now,
-          }).filter(([, v]) => v !== undefined)
+          Object.entries({ ...r, ownerId: current.uid }).filter(([, v]) => v !== undefined)
         );
-        try {
-          await addDoc(collection(db, 'runs'), clean);
-          if (run.stravaId) existingStravaIds.add(run.stravaId);
-          added += 1;
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, 'runs');
-        }
+        await addDoc(collection(db, 'runs'), clean);
+        existingRunKeys.add(key);
+        addedRuns += 1;
       }
-      return added;
-    },
-    [requireSignedInUser, runs]
-  );
 
-  // Sync runs from Strava
-  const handleSyncStrava = useCallback(
-    async (overrideConfig?: StravaConfig) => {
-      const cfg = overrideConfig || stravaConfig;
-      if (!cfg || (!cfg.refreshToken && !cfg.accessToken)) {
-        setActiveTab('settings');
-        showToast('error', 'Configura primero tus credenciales de Strava en Ajustes.');
-        return;
+      for (const w of INITIAL_WORKOUTS) {
+        const key = `${w.date}|${w.title}`;
+        if (existingWorkoutKeys.has(key)) continue;
+        const clean = Object.fromEntries(
+          Object.entries({ ...w, ownerId: current.uid }).filter(([, v]) => v !== undefined)
+        );
+        await addDoc(collection(db, 'workouts'), clean);
+        existingWorkoutKeys.add(key);
+        addedWorkouts += 1;
       }
-      setSyncingStrava(true);
-      try {
-        const { runs: fetched, updatedTokens } = await fetchStravaRuns(cfg);
-        const added = await handleImportRuns(fetched);
-        await handleSaveStravaConfig({
-          ...(updatedTokens || {}),
-          lastSyncedAt: new Date().toISOString(),
-        });
-        showToast(
-          'success',
-          added > 0
-            ? `Strava sincronizado: ${added} carreras nuevas importadas.`
-            : `Strava al día (${fetched.length} carreras revisadas).`
-        );
-      } catch (err) {
-        showToast(
-          'error',
-          err instanceof Error ? err.message : 'Error al sincronizar con Strava.'
-        );
-      } finally {
-        setSyncingStrava(false);
-      }
-    },
-    [stravaConfig, handleImportRuns, handleSaveStravaConfig, showToast]
-  );
 
-  // Automatically handle Strava OAuth ?code=... callback
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const code = params.get('code');
-    if (!code || handledStravaCodeRef.current === code) return;
-    if (!user || !stravaConfig?.clientId || !stravaConfig?.clientSecret) return;
+      await handleSaveSettings({ historySeeded: true });
+      showToast(
+        'success',
+        addedRuns + addedWorkouts > 0
+          ? `Historial cargado: ${addedRuns} carreras y ${addedWorkouts} sesiones de gym.`
+          : 'Tu historial ya estaba completamente cargado.'
+      );
+    } catch (err) {
+      showToast('error', 'Error al cargar el historial.');
+      handleFirestoreError(err, OperationType.CREATE, 'runs');
+    } finally {
+      setImportingHistory(false);
+    }
+  }, [requireSignedInUser, runs, workouts, handleSaveSettings, showToast]);
 
-    handledStravaCodeRef.current = code;
-    (async () => {
-      setSyncingStrava(true);
-      try {
-        const tokenData = await exchangeStravaCode(
-          stravaConfig.clientId!,
-          stravaConfig.clientSecret!,
-          code
-        );
-        const athleteName = [tokenData.athlete?.firstname, tokenData.athlete?.lastname]
-          .filter(Boolean)
-          .join(' ');
-        const updated: StravaConfig = {
-          ...stravaConfig,
-          ownerId: user.uid,
-          accessToken: tokenData.access_token,
-          refreshToken: tokenData.refresh_token,
-          expiresAt: tokenData.expires_at,
-          athleteName: athleteName || stravaConfig.athleteName,
-          updatedAt: new Date().toISOString(),
-        };
-        await handleSaveStravaConfig(updated);
-        // Clean URL
-        const cleanUrl = new URL(window.location.href);
-        cleanUrl.searchParams.delete('code');
-        cleanUrl.searchParams.delete('scope');
-        cleanUrl.searchParams.delete('state');
-        window.history.replaceState({}, '', cleanUrl.toString());
-        await handleSyncStrava(updated);
-        setActiveTab('running');
-      } catch (err) {
-        showToast(
-          'error',
-          err instanceof Error ? err.message : 'No se pudo completar la conexión con Strava.'
-        );
-      } finally {
-        setSyncingStrava(false);
-      }
-    })();
-  }, [user, stravaConfig, handleSaveStravaConfig, handleSyncStrava, showToast]);
-
-  // CRUD handlers
   const handleSaveWorkout = async (
     data: Omit<Workout, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
     editingId?: string
@@ -392,7 +283,6 @@ export default function App() {
         updatedAt: now,
       }).filter(([, v]) => v !== undefined)
     );
-
     try {
       if (editingId) {
         const existing = workouts.find((w) => w.id === editingId);
@@ -402,11 +292,8 @@ export default function App() {
         });
         showToast('success', 'Entreno actualizado.');
       } else {
-        await addDoc(collection(db, 'workouts'), {
-          ...clean,
-          createdAt: now,
-        });
-        showToast('success', '¡Entreno guardado!');
+        await addDoc(collection(db, 'workouts'), { ...clean, createdAt: now });
+        showToast('success', '¡Entreno guardado! Próximas subidas de peso recalculadas.');
       }
     } catch (err) {
       showToast('error', 'Error al guardar el entreno.');
@@ -415,8 +302,7 @@ export default function App() {
   };
 
   const handleDeleteWorkout = async (id: string) => {
-    if (demoMode) return;
-    await requireSignedInUser();
+    if (!user) return;
     try {
       await deleteDoc(doc(db, 'workouts', id));
       showToast('success', 'Entreno eliminado.');
@@ -425,28 +311,45 @@ export default function App() {
     }
   };
 
-  const handleAddCustomExercise = async (name: string, muscleGroup: MuscleGroup) => {
+  const handleSaveRun = async (run: Omit<Run, 'id' | 'ownerId' | 'createdAt'>) => {
     const current = await requireSignedInUser();
-    try {
-      await addDoc(collection(db, 'customExercises'), {
+    const clean = Object.fromEntries(
+      Object.entries({
+        ...run,
         ownerId: current.uid,
-        name: name.slice(0, 80),
-        muscleGroup,
         createdAt: new Date().toISOString(),
-      });
+      }).filter(([, v]) => v !== undefined)
+    );
+    try {
+      await addDoc(collection(db, 'runs'), clean);
+      showToast('success', run.isRace ? 'Carrera oficial guardada.' : 'Entreno de running guardado.');
+      setActiveTab('running');
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'customExercises');
+      showToast('error', 'Error al guardar la carrera.');
+      handleFirestoreError(err, OperationType.CREATE, 'runs');
     }
   };
 
-  const handleAddRun = async (run: Omit<Run, 'id' | 'ownerId' | 'createdAt'>) => {
-    const added = await handleImportRuns([run]);
-    if (added > 0) showToast('success', 'Carrera guardada.');
+  const handleToggleRace = async (run: Run) => {
+    if (!user) {
+      await handleGoogleSignIn();
+      return;
+    }
+    const clean = Object.fromEntries(
+      Object.entries({
+        ...run,
+        isRace: !run.isRace,
+      }).filter(([k, v]) => k !== 'id' && v !== undefined)
+    );
+    try {
+      await setDoc(doc(db, 'runs', run.id), clean);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `runs/${run.id}`);
+    }
   };
 
   const handleDeleteRun = async (id: string) => {
-    if (demoMode) return;
-    await requireSignedInUser();
+    if (!user) return;
     try {
       await deleteDoc(doc(db, 'runs', id));
       showToast('success', 'Carrera eliminada.');
@@ -474,8 +377,7 @@ export default function App() {
   };
 
   const handleDeleteWeight = async (id: string) => {
-    if (demoMode) return;
-    await requireSignedInUser();
+    if (!user) return;
     try {
       await deleteDoc(doc(db, 'weights', id));
       showToast('success', 'Registro de peso eliminado.');
@@ -490,7 +392,6 @@ export default function App() {
       workouts,
       runs,
       weights,
-      customExercises,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -501,102 +402,95 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  const displayedWorkouts = demoMode ? demoData.workouts : workouts;
-  const displayedRuns = demoMode ? demoData.runs : runs;
-  const displayedWeights = demoMode ? demoData.weights : weights;
+  // Before sign-in, show Carol's real read-only history so the screen is immediately rich;
+  // once signed in, show her live cloud data.
+  const previewWorkouts = useMemo<Workout[]>(
+    () => INITIAL_WORKOUTS.map((w, i) => ({ ...w, id: `preview-w-${i}`, ownerId: 'preview' })),
+    []
+  );
+  const previewRuns = useMemo<Run[]>(
+    () => INITIAL_RUNS.map((r, i) => ({ ...r, id: `preview-r-${i}`, ownerId: 'preview' })),
+    []
+  );
+
+  const displayedWorkouts = user ? workouts : previewWorkouts;
+  const displayedRuns = user ? runs : previewRuns;
+  const displayedWeights = user ? weights : [];
+
+  const showSeedPrompt =
+    user && dataLoaded && runs.length === 0 && workouts.length === 0 && !userSettings?.historySeeded;
 
   return (
-    <div className="min-h-screen bg-[#090b10] text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-[#FAF7F2] text-[#161618] flex flex-col">
       {/* Header */}
-      <header className="sticky top-0 z-30 bg-[#090b10]/90 backdrop-blur-md border-b border-slate-800/80 safe-pt">
-        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <img src="./icon.svg" alt="CarolGym" className="h-8 w-8 rounded-xl" />
+      <header className="sticky top-0 z-30 bg-[#FAF7F2]/92 backdrop-blur-md border-b border-[#161618]/5 safe-pt">
+        <div className="max-w-5xl mx-auto px-4 py-3.5 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab('dashboard')}
+            className="flex items-center gap-3 text-left"
+          >
+            <div className="h-10 w-10 rounded-2xl bg-[#161618] flex items-center justify-center shadow-sm shrink-0">
+              <BrandFlowerIcon className="h-6 w-6" />
+            </div>
             <div>
-              <h1 className="text-base font-extrabold tracking-tight text-white leading-none">
+              <h1 className="text-lg font-extrabold tracking-tight leading-none text-[#161618]">
                 CarolGym
               </h1>
-              <p className="text-[11px] text-slate-400 mt-0.5">Gym · Running · Peso</p>
+              <p className="text-xs text-[#6B6A6E] font-medium mt-0.5">
+                {user ? `Hola ${user.displayName?.split(' ')[0] || 'Carol'}` : 'Tus rutinas y running'}
+              </p>
             </div>
-          </div>
+          </button>
 
           <div className="flex items-center gap-2">
             {!user && authReady && (
               <button
                 type="button"
-                onClick={() => setDemoMode((d) => !d)}
-                className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1 border ${
-                  demoMode
-                    ? 'bg-violet-500/20 border-violet-400/50 text-violet-200'
-                    : 'bg-slate-900 border-slate-700 text-slate-300'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                {demoMode ? 'Demo' : 'Demo'}
-              </button>
-            )}
-
-            {user ? (
-              <button
-                type="button"
-                onClick={() => setActiveTab('settings')}
-                className="flex items-center gap-2 rounded-full bg-slate-900 border border-slate-700/80 pl-1 pr-2.5 py-1"
-              >
-                {user.photoURL ? (
-                  <img
-                    src={user.photoURL}
-                    alt={user.displayName || 'Cuenta'}
-                    className="h-6 w-6 rounded-full"
-                  />
-                ) : (
-                  <span className="h-6 w-6 rounded-full bg-lime-400/20 text-lime-300 text-xs font-bold flex items-center justify-center">
-                    {(user.displayName || 'C')[0]}
-                  </span>
-                )}
-                <span className="text-xs font-medium text-slate-200 max-w-[90px] truncate hidden sm:inline">
-                  {user.displayName?.split(' ')[0] || 'Cuenta'}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
                 onClick={handleGoogleSignIn}
-                className="rounded-xl bg-white text-slate-950 px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 active:scale-[0.98]"
+                className="rounded-full bg-[#161618] text-[#D9FB5F] px-3.5 py-2 text-xs font-extrabold inline-flex items-center gap-1.5 active:scale-95 transition"
               >
-                <LogIn className="h-3.5 w-3.5" />
-                Entrar
+                <LogIn className="h-3.5 w-3.5" /> Entrar
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              className="h-10 w-10 rounded-full bg-white border border-[#161618]/10 flex items-center justify-center shadow-sm active:scale-95 transition"
+              aria-label="Ajustes"
+            >
+              <SettingsSlidersIcon className="h-5 w-5" />
+            </button>
           </div>
         </div>
       </header>
 
       {/* Banners */}
       <div className="max-w-5xl w-full mx-auto px-4 pt-3 space-y-2">
-        {demoMode && (
-          <div className="rounded-xl bg-violet-500/15 border border-violet-400/35 px-3.5 py-2 flex items-center justify-between gap-2 text-xs text-violet-200">
-            <span>
-              Viendo <strong>datos de ejemplo</strong>. Inicia sesión con Google para guardar tus
-              propios entrenos.
+        {showSeedPrompt && (
+          <div className="rounded-[22px] bg-[#D9FB5F] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-[#161618]">
+              ¿Cargamos tu historial real (35 carreras + 11 sesiones de gym)?
             </span>
             <button
               type="button"
-              onClick={() => setDemoMode(false)}
-              className="text-violet-300 underline shrink-0"
+              onClick={handleImportInitialHistory}
+              disabled={importingHistory}
+              className="rounded-full bg-[#161618] text-[#D9FB5F] px-3.5 py-1.5 font-extrabold disabled:opacity-50"
             >
-              Cerrar
+              {importingHistory ? 'Cargando...' : 'Cargar historial'}
             </button>
           </div>
         )}
 
         {authFallbackVisible && !user && (
-          <div className="rounded-xl bg-sky-500/15 border border-sky-400/35 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-sky-200">
-            <span>Si la ventana de Google fue bloqueada, ábrela en tu navegador:</span>
+          <div className="rounded-2xl bg-white border border-[#7B46F8]/30 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+            <span>Si se bloqueó la ventana de Google, ábrela en el navegador:</span>
             <a
               href={getStandaloneUrl().toString()}
               target="_blank"
               rel="noopener noreferrer"
-              className="shrink-0 inline-flex items-center gap-1 font-bold text-white underline"
+              className="shrink-0 inline-flex items-center gap-1 font-extrabold text-[#7B46F8] underline"
             >
               Abrir <ExternalLink className="h-3 w-3" />
             </a>
@@ -606,10 +500,10 @@ export default function App() {
         {banner && (
           <div
             role="alert"
-            className={`rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs border ${
+            className={`rounded-2xl px-4 py-3 flex items-center justify-between gap-2 text-xs font-bold shadow-sm ${
               banner.type === 'error'
-                ? 'bg-red-500/15 border-red-500/40 text-red-200'
-                : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                ? 'bg-[#FFE5CC] text-[#9A3A00]'
+                : 'bg-[#161618] text-[#D9FB5F]'
             }`}
           >
             <div className="flex items-center gap-2">
@@ -624,50 +518,36 @@ export default function App() {
       </div>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 pt-3 pb-24">
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 pt-3 pb-28">
         {activeTab === 'dashboard' && (
           <DashboardView
             workouts={displayedWorkouts}
             runs={displayedRuns}
             weights={displayedWeights}
-            onQuickAddWorkout={() => {
-              setOpenNewWorkout(true);
+            onStartRoutine={(id) => {
+              setStartRoutineSignal(id);
               setActiveTab('gym');
             }}
-            onQuickAddWeight={() => setActiveTab('weight')}
-            onQuickSyncStrava={() => {
-              if (stravaConfig?.refreshToken || stravaConfig?.accessToken) {
-                handleSyncStrava();
-              } else {
-                setActiveTab('settings');
-              }
-            }}
-            stravaConnected={Boolean(stravaConfig?.refreshToken || stravaConfig?.accessToken)}
-            syncingStrava={syncingStrava}
+            onGoRunning={() => setActiveTab('running')}
+            onGoWeight={() => setActiveTab('weight')}
+            onGoGym={() => setActiveTab('gym')}
           />
         )}
 
         {activeTab === 'gym' && (
           <GymView
             workouts={displayedWorkouts}
-            customExercises={customExercises}
             onSaveWorkout={handleSaveWorkout}
             onDeleteWorkout={handleDeleteWorkout}
-            onAddCustomExercise={handleAddCustomExercise}
-            openNewOnMount={openNewWorkout}
-            onConsumedOpenNew={() => setOpenNewWorkout(false)}
+            startRoutineSignal={startRoutineSignal}
+            onConsumedStartSignal={() => setStartRoutineSignal(null)}
           />
         )}
 
         {activeTab === 'running' && (
           <RunningView
             runs={displayedRuns}
-            stravaConfig={stravaConfig}
-            syncingStrava={syncingStrava}
-            onSyncStrava={() => handleSyncStrava()}
-            onOpenSettings={() => setActiveTab('settings')}
-            onAddRun={handleAddRun}
-            onImportRuns={handleImportRuns}
+            onToggleRace={handleToggleRace}
             onDeleteRun={handleDeleteRun}
           />
         )}
@@ -688,39 +568,169 @@ export default function App() {
               await handleGoogleSignIn();
             }}
             onSignOut={signOutUser}
-            stravaConfig={stravaConfig}
-            onSaveStravaConfig={handleSaveStravaConfig}
-            onSyncStrava={() => handleSyncStrava()}
-            syncingStrava={syncingStrava}
-            demoMode={demoMode}
-            onToggleDemoMode={() => setDemoMode((d) => !d)}
+            userSettings={userSettings}
+            onSaveSettings={handleSaveSettings}
+            onImportInitialHistory={handleImportInitialHistory}
+            importingHistory={importingHistory}
             onExportBackup={handleExportBackup}
           />
         )}
       </main>
 
-      {/* Mobile Bottom Navigation */}
-      <nav className="fixed bottom-0 inset-x-0 z-30 bg-[#0d1018]/95 backdrop-blur-lg border-t border-slate-800/90 safe-pb">
-        <div className="max-w-lg mx-auto grid grid-cols-5 px-2 pt-1.5">
-          {TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
+      {/* Floating Dark Pill Bottom Nav with central Hot Pink + FAB */}
+      <div className="fixed bottom-4 inset-x-0 z-30 px-4 pointer-events-none safe-pb">
+        <nav className="max-w-md mx-auto bg-[#161618] text-white rounded-full px-3 py-2 shadow-2xl shadow-black/25 pointer-events-auto">
+          <div className="grid grid-cols-5 items-center">
+            <button
+              type="button"
+              onClick={() => setActiveTab('dashboard')}
+              className="flex flex-col items-center justify-center py-1 rounded-full transition"
+              style={{ color: activeTab === 'dashboard' ? '#D9FB5F' : 'rgba(255,255,255,0.62)' }}
+            >
+              <HomeNavIcon active={activeTab === 'dashboard'} />
+              <span className="text-[11px] font-extrabold mt-0.5 leading-none">Inicio</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('gym')}
+              className="flex flex-col items-center justify-center py-1 rounded-full transition"
+              style={{ color: activeTab === 'gym' ? '#D9FB5F' : 'rgba(255,255,255,0.62)' }}
+            >
+              <GymNavIcon active={activeTab === 'gym'} />
+              <span className="text-[11px] font-extrabold mt-0.5 leading-none">Gym</span>
+            </button>
+
+            <div className="flex justify-center">
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex flex-col items-center justify-center py-1.5 rounded-xl transition ${
-                  active ? 'text-lime-400' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                onClick={() => setQuickModalOpen(true)}
+                className="fab-plus"
+                aria-label="Añadir entreno o foto"
               >
-                <Icon className={`h-5 w-5 ${active ? 'scale-110' : ''} transition-transform`} />
-                <span className="text-[10px] font-semibold mt-1">{tab.label}</span>
+                <PlusFabIcon />
               </button>
-            );
-          })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('running')}
+              className="flex flex-col items-center justify-center py-1 rounded-full transition"
+              style={{ color: activeTab === 'running' ? '#FE8616' : 'rgba(255,255,255,0.62)' }}
+            >
+              <RunningNavIcon active={activeTab === 'running'} />
+              <span className="text-[11px] font-extrabold mt-0.5 leading-none">Running</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('weight')}
+              className="flex flex-col items-center justify-center py-1 rounded-full transition"
+              style={{ color: activeTab === 'weight' ? '#FF66A9' : 'rgba(255,255,255,0.62)' }}
+            >
+              <WeightNavIcon active={activeTab === 'weight'} />
+              <span className="text-[11px] font-extrabold mt-0.5 leading-none">Peso</span>
+            </button>
+          </div>
+        </nav>
+      </div>
+
+      {/* Quick Action Sheet opened by central + button */}
+      {quickModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-[30px] bg-[#FAF7F2] border border-[#161618]/10 p-5 space-y-3 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black text-[#161618]">¿Qué toca hoy?</h3>
+              <button
+                type="button"
+                onClick={() => setQuickModalOpen(false)}
+                className="h-8 w-8 rounded-full bg-white border border-[#161618]/10 text-xs font-black"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Primary Photo Upload Button for Running */}
+            <button
+              type="button"
+              onClick={() => {
+                setQuickModalOpen(false);
+                setPhotoModalOpen(true);
+              }}
+              className="w-full rounded-[22px] bg-[#FE8616] text-white p-4 text-left flex items-center justify-between active:scale-[0.97] transition"
+            >
+              <div>
+                <p className="text-sm font-extrabold">Subir foto de running</p>
+                <p className="text-xs text-white/85 mt-0.5">
+                  Lee tu captura de Mi Fitness automáticamente
+                </p>
+              </div>
+              <span className="h-10 w-10 rounded-full bg-[#161618] text-[#D9FB5F] flex items-center justify-center shrink-0">
+                <CameraPhotoIcon size={18} color="#D9FB5F" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setQuickModalOpen(false);
+                setStartRoutineSignal('rutina1');
+                setActiveTab('gym');
+              }}
+              className="w-full rounded-[22px] bg-[#D9FB5F] p-4 text-left flex items-center justify-between active:scale-[0.97] transition"
+            >
+              <div>
+                <p className="text-sm font-extrabold text-[#161618]">Rutina 1</p>
+                <p className="text-xs text-[#161618]/75 mt-0.5">
+                  Prensa · Banca · Remo · Hip thrust · Bíceps
+                </p>
+              </div>
+              <span className="h-9 w-9 rounded-full bg-[#161618] text-[#D9FB5F] flex items-center justify-center text-sm font-bold shrink-0">
+                ▶
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setQuickModalOpen(false);
+                setStartRoutineSignal('rutina2');
+                setActiveTab('gym');
+              }}
+              className="w-full rounded-[22px] bg-[#7B46F8] p-4 text-left text-white flex items-center justify-between active:scale-[0.97] transition"
+            >
+              <div>
+                <p className="text-sm font-extrabold">Rutina 2</p>
+                <p className="text-xs text-white/80 mt-0.5">
+                  Peso muerto · Militar · Jalón · Búlgara · Tríceps
+                </p>
+              </div>
+              <span className="h-9 w-9 rounded-full bg-[#D9FB5F] text-[#161618] flex items-center justify-center text-sm font-bold shrink-0">
+                ▶
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setQuickModalOpen(false);
+                setActiveTab('weight');
+              }}
+              className="w-full rounded-full bg-[#FF66A9] text-white py-3 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 active:scale-[0.97] transition"
+            >
+              <WeightNavIcon className="h-4 w-4 text-white" /> Registrar peso
+            </button>
+          </div>
         </div>
-      </nav>
+      )}
+
+      {/* Mi Fitness Screenshot Upload & OCR Modal */}
+      <PhotoRunModal
+        open={photoModalOpen}
+        geminiApiKey={userSettings?.geminiApiKey}
+        onClose={() => setPhotoModalOpen(false)}
+        onSaveRun={handleSaveRun}
+      />
     </div>
   );
 }

@@ -1,11 +1,11 @@
 {
-  "name": "CarolGym · Fitness & Running",
+  "name": "CarolGym · Gym, Running & Peso",
   "short_name": "CarolGym",
-  "description": "Registro de entrenamientos de gimnasio, carreras de Strava y control de peso.",
+  "description": "Tus 2 rutinas de gimnasio con progresión de cargas, running desde capturas y evolución de peso.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#090b10",
-  "theme_color": "#090b10",
+  "background_color": "#FAF7F2",
+  "theme_color": "#FAF7F2",
   "orientation": "portrait",
   "icons": [
     {

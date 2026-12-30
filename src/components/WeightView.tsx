@@ -9,9 +9,10 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Plus, Scale, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import type { WeightEntry } from '../types';
 import { buildWeightSeries, formatShortDate, todayIso } from '../utils/metrics';
+import { WeightNavIcon } from './Icons';
 
 interface WeightViewProps {
   weights: WeightEntry[];
@@ -33,155 +34,79 @@ export const WeightView: React.FC<WeightViewProps> = ({
   const [weightKg, setWeightKg] = useState(
     sortedDesc[0] ? String(sortedDesc[0].weightKg) : ''
   );
-  const [bodyFatPct, setBodyFatPct] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [range, setRange] = useState<30 | 90 | 365 | undefined>(90);
 
   const series = useMemo(() => buildWeightSeries(weights, range), [weights, range]);
 
-  const summary = useMemo(() => {
-    if (sortedDesc.length === 0) return null;
-    const latest = sortedDesc[0].weightKg;
-    const min = Math.min(...sortedDesc.map((w) => w.weightKg));
-    const max = Math.max(...sortedDesc.map((w) => w.weightKg));
-    const first = sortedDesc[sortedDesc.length - 1].weightKg;
-    return {
-      latest,
-      min,
-      max,
-      totalDiff: Number((latest - first).toFixed(1)),
-    };
-  }, [sortedDesc]);
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const kg = parseFloat(weightKg);
     if (!Number.isFinite(kg) || kg < 20 || kg > 350) return;
 
-    const fat = bodyFatPct ? parseFloat(bodyFatPct) : undefined;
     setSaving(true);
     try {
       await onAddWeight({
         date,
         weightKg: Number(kg.toFixed(1)),
-        ...(fat && fat >= 2 && fat <= 70 ? { bodyFatPct: Number(fat.toFixed(1)) } : {}),
         ...(notes.trim() ? { notes: notes.trim().slice(0, 300) } : {}),
       });
       setNotes('');
-      setBodyFatPct('');
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="space-y-5 pb-4">
-      {/* Quick weight logger */}
+    <div className="space-y-4">
       <form
         onSubmit={handleSubmit}
-        className="rounded-2xl bg-gradient-to-br from-sky-400/15 via-[#11151f] to-[#11151f] border border-sky-400/30 p-4 space-y-3"
+        className="rounded-[26px] bg-[#FF66A9] text-white p-5 space-y-3"
       >
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-bold text-white">Registrar peso</h2>
-            <p className="text-xs text-slate-400">
-              Guarda tu peso y analiza la media móvil de 7 días
-            </p>
-          </div>
-          <Scale className="h-6 w-6 text-sky-400" />
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">Peso (kg)</label>
-            <input
-              type="number"
-              step="0.1"
-              min="20"
-              max="350"
-              required
-              value={weightKg}
-              onChange={(e) => setWeightKg(e.target.value)}
-              placeholder="Ej. 62.4"
-              className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2.5 text-base font-bold text-white focus:border-sky-400 focus:outline-none"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">Fecha</label>
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              required
-              className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2.5 text-sm text-white focus:border-sky-400 focus:outline-none"
-            />
-          </div>
-          <div className="col-span-2 sm:col-span-1">
-            <label className="block text-xs text-slate-400 mb-1">% Grasa (opcional)</label>
-            <input
-              type="number"
-              step="0.1"
-              min="2"
-              max="70"
-              value={bodyFatPct}
-              onChange={(e) => setBodyFatPct(e.target.value)}
-              placeholder="Ej. 22.5"
-              className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2.5 text-sm text-white focus:border-sky-400 focus:outline-none"
-            />
-          </div>
-        </div>
-
-        <div className="flex gap-2">
+        <h2 className="text-base font-black inline-flex items-center gap-2">
+          <WeightNavIcon className="h-5 w-5 text-white" /> Registrar peso
+        </h2>
+        <div className="grid grid-cols-2 gap-2.5">
           <input
-            type="text"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            maxLength={300}
-            placeholder="Nota opcional (ej. en ayunas)"
-            className="flex-1 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
+            type="number"
+            step="0.1"
+            min="20"
+            max="350"
+            required
+            value={weightKg}
+            onChange={(e) => setWeightKg(e.target.value)}
+            placeholder="Ej. 62.5"
+            className="rounded-2xl bg-white text-[#161618] px-3.5 py-2.5 text-base font-black"
           />
-          <button
-            type="submit"
-            disabled={saving}
-            className="rounded-xl bg-sky-400 px-4 py-2 text-sm font-bold text-slate-950 flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50"
-          >
-            <Plus className="h-4 w-4" />
-            {saving ? '...' : 'Guardar'}
-          </button>
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            required
+            className="rounded-2xl bg-white text-[#161618] px-3.5 py-2.5 text-sm font-bold"
+          />
         </div>
+        <input
+          type="text"
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          maxLength={300}
+          placeholder="Nota opcional (ej. en ayunas)"
+          className="w-full rounded-2xl bg-white/95 text-[#161618] px-3.5 py-2 text-xs font-semibold placeholder:text-[#6B6A6E]"
+        />
+        <button
+          type="submit"
+          disabled={saving}
+          className="w-full rounded-full bg-[#161618] text-[#D9FB5F] py-3 text-sm font-extrabold active:scale-[0.98] transition disabled:opacity-50"
+        >
+          {saving ? 'Guardando...' : '+ Guardar pesaje'}
+        </button>
       </form>
 
-      {/* Summary strip */}
-      {summary && (
-        <div className="grid grid-cols-3 gap-2.5">
-          <div className="rounded-2xl bg-[#11151f] border border-slate-800/80 p-3.5">
-            <p className="text-[11px] text-slate-400">Actual</p>
-            <p className="mt-1 text-xl font-bold text-white">{summary.latest} kg</p>
-          </div>
-          <div className="rounded-2xl bg-[#11151f] border border-slate-800/80 p-3.5">
-            <p className="text-[11px] text-slate-400">Mín / Máx</p>
-            <p className="mt-1 text-sm font-bold text-slate-200">
-              {summary.min} / {summary.max} kg
-            </p>
-          </div>
-          <div className="rounded-2xl bg-[#11151f] border border-slate-800/80 p-3.5">
-            <p className="text-[11px] text-slate-400">Cambio total</p>
-            <p
-              className={`mt-1 text-xl font-bold ${
-                summary.totalDiff <= 0 ? 'text-emerald-400' : 'text-amber-400'
-              }`}
-            >
-              {summary.totalDiff > 0 ? `+${summary.totalDiff}` : summary.totalDiff} kg
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* Chart */}
-      <section className="rounded-2xl bg-[#11151f] border border-slate-800/80 p-4">
+      <section className="bento-card p-5">
         <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-semibold text-white">Curva de peso</h3>
+          <h3 className="text-sm font-extrabold">Evolución y media móvil 7 días</h3>
           <div className="flex gap-1">
             {([
               [30, '30d'],
@@ -193,8 +118,8 @@ export const WeightView: React.FC<WeightViewProps> = ({
                 key={lbl}
                 type="button"
                 onClick={() => setRange(val)}
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-medium ${
-                  range === val ? 'bg-sky-400 text-slate-950' : 'bg-slate-900 text-slate-400'
+                className={`rounded-full px-2.5 py-1 text-xs font-extrabold ${
+                  range === val ? 'bg-[#161618] text-[#D9FB5F]' : 'bg-[#FAF7F2] text-[#6B6A6E]'
                 }`}
               >
                 {lbl}
@@ -204,32 +129,32 @@ export const WeightView: React.FC<WeightViewProps> = ({
         </div>
 
         {series.length === 0 ? (
-          <div className="h-52 flex items-center justify-center text-xs text-slate-500">
-            Añade tus pesajes para visualizar tu evolución.
+          <div className="h-44 flex items-center justify-center text-xs text-[#6B6A6E] text-center px-4">
+            Añade tu primer peso para activar la gráfica con media móvil de 7 días.
           </div>
         ) : (
-          <div className="h-56 w-full">
+          <div className="h-52 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={series} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
                 <defs>
-                  <linearGradient id="wtGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="#38bdf8" stopOpacity={0} />
+                  <linearGradient id="wtPinkGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#FF66A9" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="#FF66A9" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="label" stroke="#64748b" fontSize={11} tickLine={false} />
+                <CartesianGrid strokeDasharray="4 4" stroke="rgba(22,22,24,0.08)" />
+                <XAxis dataKey="label" stroke="#6B6A6E" fontSize={11} tickLine={false} />
                 <YAxis
-                  stroke="#64748b"
+                  stroke="#6B6A6E"
                   fontSize={11}
                   tickLine={false}
                   domain={['dataMin - 1', 'dataMax + 1']}
                 />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: '#0f172a',
-                    border: '1px solid #334155',
-                    borderRadius: '12px',
+                    backgroundColor: '#FFFFFF',
+                    border: '1px solid rgba(22,22,24,0.1)',
+                    borderRadius: '16px',
                     fontSize: '12px',
                   }}
                   formatter={(value: number, name: string) => [
@@ -240,15 +165,15 @@ export const WeightView: React.FC<WeightViewProps> = ({
                 <Area
                   type="monotone"
                   dataKey="weightKg"
-                  stroke="#38bdf8"
-                  strokeWidth={2}
-                  fill="url(#wtGrad)"
-                  dot={{ r: 3, fill: '#38bdf8' }}
+                  stroke="#FF66A9"
+                  strokeWidth={3}
+                  fill="url(#wtPinkGrad)"
+                  dot={{ r: 4.5, fill: '#FF66A9', stroke: '#FFFFFF', strokeWidth: 2 }}
                 />
                 <Line
                   type="monotone"
                   dataKey="movingAvg7"
-                  stroke="#f8fafc"
+                  stroke="#161618"
                   strokeWidth={2}
                   strokeDasharray="4 4"
                   dot={false}
@@ -259,56 +184,45 @@ export const WeightView: React.FC<WeightViewProps> = ({
         )}
       </section>
 
-      {/* History */}
-      <section className="space-y-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-          Historial ({sortedDesc.length})
-        </h3>
-        {sortedDesc.map((entry, idx) => {
-          const prev = sortedDesc[idx + 1];
-          const diff = prev ? Number((entry.weightKg - prev.weightKg).toFixed(1)) : null;
-          return (
-            <div
-              key={entry.id}
-              className="rounded-2xl bg-[#11151f] border border-slate-800/80 px-4 py-3 flex items-center justify-between"
-            >
-              <div>
-                <div className="flex items-center gap-2.5">
-                  <span className="text-base font-bold text-white">
-                    {entry.weightKg.toFixed(1)} kg
-                  </span>
+      {sortedDesc.length > 0 && (
+        <div className="space-y-2">
+          {sortedDesc.map((w, i) => {
+            const prev = sortedDesc[i + 1];
+            const diff = prev ? Number((w.weightKg - prev.weightKg).toFixed(1)) : null;
+            return (
+              <div
+                key={w.id}
+                className="bento-card px-4 py-3.5 flex items-center justify-between"
+              >
+                <div>
+                  <span className="text-base font-black">{w.weightKg.toFixed(1)} kg</span>
                   {diff !== null && (
                     <span
-                      className={`text-xs font-medium ${
-                        diff <= 0 ? 'text-emerald-400' : 'text-amber-400'
+                      className={`ml-2 rounded-full px-2 py-0.5 text-xs font-extrabold ${
+                        diff <= 0 ? 'bg-[#D9FB5F] text-[#161618]' : 'bg-[#FFF0DF] text-[#D95B00]'
                       }`}
                     >
                       {diff > 0 ? `+${diff}` : diff} kg
                     </span>
                   )}
-                  {entry.bodyFatPct !== undefined && (
-                    <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                      {entry.bodyFatPct}% grasa
-                    </span>
-                  )}
+                  <p className="text-xs text-[#6B6A6E] mt-0.5">
+                    {formatShortDate(w.date)}
+                    {w.notes ? ` · ${w.notes}` : ''}
+                  </p>
                 </div>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  {formatShortDate(entry.date)}
-                  {entry.notes ? ` · ${entry.notes}` : ''}
-                </p>
+                <button
+                  type="button"
+                  onClick={() => onDeleteWeight(w.id)}
+                  className="h-9 w-9 rounded-full bg-[#FAF7F2] hover:bg-red-50 text-[#6B6A6E] hover:text-red-500 flex items-center justify-center"
+                  aria-label="Eliminar registro"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => onDeleteWeight(entry.id)}
-                className="rounded-lg p-2 text-slate-500 hover:bg-red-500/15 hover:text-red-400"
-                aria-label="Eliminar registro de peso"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
-            </div>
-          );
-        })}
-      </section>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

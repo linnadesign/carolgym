@@ -1,18 +1,49 @@
+import { findExerciseDef } from '../data/routines';
 import {
   MUSCLE_GROUPS,
   type MuscleGroup,
+  type RoutineExerciseDef,
   type Run,
   type WeightEntry,
   type Workout,
   type WorkoutExercise,
 } from '../types';
 
+export const MONTH_NAMES = [
+  'Ene',
+  'Feb',
+  'Mar',
+  'Abr',
+  'May',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dic',
+];
+
+export const MONTH_NAMES_FULL = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+];
+
 export function todayIso(): string {
   const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
 }
 
 export function addDaysIso(iso: string, delta: number): string {
@@ -23,23 +54,30 @@ export function addDaysIso(iso: string, delta: number): string {
   ).padStart(2, '0')}`;
 }
 
+export function getMondayOfWeek(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  const day = dt.getDay();
+  dt.setDate(dt.getDate() + (day === 0 ? -6 : 1 - day));
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+    dt.getDate()
+  ).padStart(2, '0')}`;
+}
+
+export function shiftMonth(ym: string, delta: number): string {
+  const [y, m] = ym.split('-').map(Number);
+  const dt = new Date(y, m - 1 + delta, 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+}
+
 export function formatShortDate(iso: string): string {
   const [, m, d] = iso.split('-');
-  const months = [
-    'ene',
-    'feb',
-    'mar',
-    'abr',
-    'may',
-    'jun',
-    'jul',
-    'ago',
-    'sep',
-    'oct',
-    'nov',
-    'dic',
-  ];
-  return `${Number(d)} ${months[Number(m) - 1] || m}`;
+  return `${Number(d)} ${MONTH_NAMES[Number(m) - 1] || m}`;
+}
+
+export function formatMonthLabel(ym: string): string {
+  const [y, m] = ym.split('-');
+  return `${MONTH_NAMES_FULL[Number(m) - 1] || m} ${y}`;
 }
 
 export function calcEstimated1RM(weightKg: number, reps: number): number {
@@ -47,9 +85,7 @@ export function calcEstimated1RM(weightKg: number, reps: number): number {
     return 0;
   }
   if (reps === 1) return Math.round(weightKg * 10) / 10;
-  // Epley formula, clamped to sensible rep range for accuracy
-  const effectiveReps = Math.min(reps, 20);
-  return Math.round(weightKg * (1 + effectiveReps / 30) * 10) / 10;
+  return Math.round(weightKg * (1 + Math.min(reps, 20) / 30) * 10) / 10;
 }
 
 export function computeWorkoutSummary(exercises: WorkoutExercise[]): {
@@ -64,10 +100,14 @@ export function computeWorkoutSummary(exercises: WorkoutExercise[]): {
   for (const ex of exercises) {
     if (!ex.sets.length) continue;
     groups.add(ex.muscleGroup);
+    const def = findExerciseDef(ex.name);
+    const mult = def.unit === 'kg/lado' ? 2 : 1;
     for (const s of ex.sets) {
-      if (s.isWarmup) continue;
       totalSets += 1;
-      totalVolumeKg += Math.max(0, Number(s.weightKg) || 0) * Math.max(0, Number(s.reps) || 0);
+      if (!def.isTimed) {
+        totalVolumeKg +=
+          Math.max(0, Number(s.weightKg) || 0) * mult * Math.max(0, Number(s.reps) || 0);
+      }
     }
   }
 
@@ -91,21 +131,382 @@ export function formatDuration(totalSec: number): string {
   const h = Math.floor(totalSec / 3600);
   const m = Math.floor((totalSec % 3600) / 60);
   const s = Math.round(totalSec % 60);
-  if (h > 0) {
-    return `${h}h ${String(m).padStart(2, '0')}m`;
-  }
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-export function getMondayOfWeek(iso: string): string {
-  const [y, m, d] = iso.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  const day = dt.getDay(); // 0 = Sun, 1 = Mon
-  const diff = day === 0 ? -6 : 1 - day;
-  dt.setDate(dt.getDate() + diff);
-  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
-    dt.getDate()
-  ).padStart(2, '0')}`;
+export interface ProgressionRecommendation {
+  status: 'up' | 'reps' | 'hold' | 'new';
+  badge: string;
+  bg: string;
+  fg: string;
+  suggestedWeight: number;
+  suggestedReps: number;
+  lastSummary: string;
+  reason: string;
+}
+
+export function getExerciseRecommendation(
+  workouts: Workout[],
+  exDef: RoutineExerciseDef
+): ProgressionRecommendation {
+  const sorted = [...workouts]
+    .filter((w) => w.exercises && w.exercises.length > 0)
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  let lastEx: WorkoutExercise | null = null;
+  let lastDate: string | null = null;
+  for (const w of sorted) {
+    const found = w.exercises.find(
+      (e) => e.name.toLowerCase() === exDef.name.toLowerCase() && e.sets.length > 0
+    );
+    if (found) {
+      lastEx = found;
+      lastDate = w.date;
+      break;
+    }
+  }
+
+  if (!lastEx || !lastDate) {
+    return {
+      status: 'new',
+      badge: 'Primer registro',
+      bg: '#F2EFE8',
+      fg: '#55545A',
+      suggestedWeight: 0,
+      suggestedReps: exDef.repMin,
+      lastSummary: 'Sin registrar todavía',
+      reason: exDef.isTimed
+        ? `Objetivo: ${exDef.targetSets}×${exDef.repMin}–${exDef.repMax} seg.`
+        : `Elige un peso inicial (${exDef.unit}${exDef.unitHint ? ` ${exDef.unitHint}` : ''}) para hacer ${exDef.targetSets}×${exDef.repMin}–${exDef.repMax}.`,
+    };
+  }
+
+  if (exDef.isTimed) {
+    const secs = lastEx.sets.map((s) => s.reps);
+    const avgSec = Math.round(secs.reduce((a, b) => a + b, 0) / secs.length);
+    const hitTop = secs.length >= exDef.targetSets && secs.every((s) => s >= exDef.repMax);
+    if (hitTop) {
+      const nextSec = Math.max(...secs) + exDef.increment;
+      return {
+        status: 'up',
+        badge: `↑ Subir a ${nextSec}s`,
+        bg: '#D9FB5F',
+        fg: '#161618',
+        suggestedWeight: 0,
+        suggestedReps: nextSec,
+        lastSummary: `${formatShortDate(lastDate)}: ${secs.join('s, ')}s`,
+        reason: `¡Completaste ${exDef.targetSets}×${exDef.repMax}s! Sube +${exDef.increment}s.`,
+      };
+    }
+    const nextTarget = Math.min(exDef.repMax, avgSec + 5);
+    return {
+      status: 'reps',
+      badge: `Busca ${nextTarget}s`,
+      bg: '#EDE4FF',
+      fg: '#5B21E6',
+      suggestedWeight: 0,
+      suggestedReps: nextTarget,
+      lastSummary: `${formatShortDate(lastDate)}: ${secs.join('s, ')}s`,
+      reason: `Al completar ${exDef.targetSets}×${exDef.repMax}s subirás +${exDef.increment}s.`,
+    };
+  }
+
+  const weights = lastEx.sets.map((s) => Number(s.weightKg) || 0);
+  const reps = lastEx.sets.map((s) => Number(s.reps) || 0);
+  const maxWeight = Math.max(...weights);
+  const minReps = Math.min(...reps);
+  const allAtTopWeight = weights.every((w) => w >= maxWeight);
+  const allHitMax =
+    lastEx.sets.length >= exDef.targetSets &&
+    allAtTopWeight &&
+    reps.every((r) => r >= exDef.repMax);
+  const anyBelowMin = reps.some((r) => r < exDef.repMin);
+  const u = exDef.unit;
+  const lastSummary = `${formatShortDate(lastDate)}: ${maxWeight} ${u} × ${reps.join(', ')}`;
+
+  if (allHitMax && maxWeight > 0) {
+    const nextKg = Number((maxWeight + exDef.increment).toFixed(1));
+    return {
+      status: 'up',
+      badge: `↑ Subir a ${nextKg} ${u}`,
+      bg: '#D9FB5F',
+      fg: '#161618',
+      suggestedWeight: nextKg,
+      suggestedReps: exDef.repMin,
+      lastSummary,
+      reason: `¡Tope logrado (${lastEx.sets.length}×${exDef.repMax} con ${maxWeight} ${u})! Sube +${exDef.increment} ${u} y empieza en ${exDef.repMin} reps.`,
+    };
+  }
+
+  if (anyBelowMin) {
+    return {
+      status: 'hold',
+      badge: `Consolida ${maxWeight} ${u}`,
+      bg: '#FFE5CC',
+      fg: '#C24E00',
+      suggestedWeight: maxWeight,
+      suggestedReps: exDef.repMin,
+      lastSummary,
+      reason: `Repite ${maxWeight} ${u} hasta sacar todas las series ≥${exDef.repMin} reps con buena técnica.`,
+    };
+  }
+
+  const nextRepGoal = Math.min(exDef.repMax, minReps + 1);
+  const nextKgWhenReady = Number((maxWeight + exDef.increment).toFixed(1));
+  return {
+    status: 'reps',
+    badge: `${maxWeight} ${u} → ${nextRepGoal} reps`,
+    bg: '#EDE4FF',
+    fg: '#5B21E6',
+    suggestedWeight: maxWeight,
+    suggestedReps: nextRepGoal,
+    lastSummary,
+    reason: `Mantén ${maxWeight} ${u} buscando ${nextRepGoal}–${exDef.repMax} reps. Al lograr ${exDef.targetSets}×${exDef.repMax} subirás a ${nextKgWhenReady} ${u}.`,
+  };
+}
+
+export interface MonthlyCalendarCell {
+  day: number;
+  iso: string;
+  workouts: Workout[];
+  runs: Run[];
+  hasRace: boolean;
+  weightKg?: number;
+  isToday: boolean;
+  isFuture: boolean;
+}
+
+export function buildMonthlyCalendar(
+  ym: string,
+  workouts: Workout[],
+  runs: Run[],
+  weights: WeightEntry[]
+): {
+  cells: (MonthlyCalendarCell | null)[];
+  monthGymCount: number;
+  monthRunCount: number;
+  monthKm: number;
+} {
+  const [year, month] = ym.split('-').map(Number);
+  const firstDay = new Date(year, month - 1, 1);
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const startOffset = (firstDay.getDay() + 6) % 7;
+  const today = todayIso();
+
+  const workoutsByDate = new Map<string, Workout[]>();
+  for (const w of workouts) {
+    const arr = workoutsByDate.get(w.date) || [];
+    arr.push(w);
+    workoutsByDate.set(w.date, arr);
+  }
+
+  const runsByDate = new Map<string, Run[]>();
+  for (const r of runs) {
+    const arr = runsByDate.get(r.date) || [];
+    arr.push(r);
+    runsByDate.set(r.date, arr);
+  }
+
+  const weightsByDate = new Map<string, number>();
+  for (const w of weights) {
+    weightsByDate.set(w.date, w.weightKg);
+  }
+
+  const cells: (MonthlyCalendarCell | null)[] = [];
+  for (let i = 0; i < startOffset; i++) cells.push(null);
+
+  let monthGymCount = 0;
+  let monthRunCount = 0;
+  let monthKm = 0;
+
+  for (let day = 1; day <= daysInMonth; day++) {
+    const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const ws = workoutsByDate.get(iso) || [];
+    const rs = runsByDate.get(iso) || [];
+    monthGymCount += ws.length;
+    monthRunCount += rs.length;
+    monthKm += rs.reduce((s, r) => s + r.distanceKm, 0);
+    cells.push({
+      day,
+      iso,
+      workouts: ws,
+      runs: rs,
+      hasRace: rs.some((r) => r.isRace),
+      weightKg: weightsByDate.get(iso),
+      isToday: iso === today,
+      isFuture: iso > today,
+    });
+  }
+
+  return {
+    cells,
+    monthGymCount,
+    monthRunCount,
+    monthKm: Number(monthKm.toFixed(1)),
+  };
+}
+
+export function computeStats30(workouts: Workout[], runs: Run[]): {
+  active30: number;
+  sessions30: number;
+  streak: number;
+} {
+  const today = todayIso();
+  const c30 = addDaysIso(today, -29);
+  const activeSet = new Set<string>();
+  let sessions30 = 0;
+
+  for (const w of workouts) {
+    if (w.date >= c30 && w.date <= today) {
+      activeSet.add(w.date);
+      sessions30 += 1;
+    }
+  }
+  for (const r of runs) {
+    if (r.date >= c30 && r.date <= today) {
+      activeSet.add(r.date);
+      sessions30 += 1;
+    }
+  }
+
+  const mon = getMondayOfWeek(today);
+  let streak = 0;
+  for (let w = 0; w < 52; w++) {
+    const ws = addDaysIso(mon, -w * 7);
+    const we = addDaysIso(ws, 6);
+    const cnt =
+      workouts.filter((x) => x.date >= ws && x.date <= we).length +
+      runs.filter((x) => x.date >= ws && x.date <= we).length;
+    if (cnt >= 2) streak += 1;
+    else if (w === 0) continue;
+    else break;
+  }
+
+  return { active30: activeSet.size, sessions30, streak };
+}
+
+export interface RunEvolutionPoint {
+  label: string;
+  km: number;
+  paceSec: number | null;
+  paceMin: number | null;
+  hasRace: boolean;
+  title: string;
+}
+
+export function buildRunningEvolution(
+  runs: Run[],
+  mode: 'month' | 'year',
+  month: string,
+  year: string
+): RunEvolutionPoint[] {
+  if (mode === 'month') {
+    return runs
+      .filter((r) => r.date.startsWith(month))
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((r) => ({
+        label: formatShortDate(r.date),
+        km: r.distanceKm,
+        paceSec: r.paceSecPerKm,
+        paceMin: Number((r.paceSecPerKm / 60).toFixed(2)),
+        hasRace: Boolean(r.isRace),
+        title: r.title,
+      }));
+  }
+
+  const inYear = runs.filter((r) => r.date.startsWith(year));
+  const months = Array.from(new Set(inYear.map((r) => Number(r.date.slice(5, 7))))).sort(
+    (a, b) => a - b
+  );
+  if (!months.length) return [];
+
+  const out: RunEvolutionPoint[] = [];
+  for (let m = months[0]; m <= months[months.length - 1]; m++) {
+    const ym = `${year}-${String(m).padStart(2, '0')}`;
+    const mr = inYear.filter((r) => r.date.startsWith(ym));
+    const km = Number(mr.reduce((s, r) => s + r.distanceKm, 0).toFixed(1));
+    const sec = mr.reduce((s, r) => s + r.durationSec, 0);
+    const paceSec = km > 0 ? Math.round(sec / km) : null;
+    out.push({
+      label: MONTH_NAMES[m - 1],
+      km,
+      paceSec,
+      paceMin: paceSec ? Number((paceSec / 60).toFixed(2)) : null,
+      hasRace: mr.some((r) => r.isRace),
+      title: `${MONTH_NAMES_FULL[m - 1]} ${year} (${mr.length} ses.)`,
+    });
+  }
+  return out;
+}
+
+export interface GymEvolutionPoint {
+  label: string;
+  maxLoad: number;
+  best1RM: number;
+  bestSet: string;
+}
+
+export function buildGymEvolution(
+  workouts: Workout[],
+  exerciseName: string,
+  mode: 'month' | 'year',
+  month: string,
+  year: string
+): GymEvolutionPoint[] {
+  const def = findExerciseDef(exerciseName);
+  const matching = workouts
+    .filter((w) => w.exercises.some((e) => e.name.toLowerCase() === exerciseName.toLowerCase()))
+    .filter((w) => (mode === 'month' ? w.date.startsWith(month) : w.date.startsWith(year)))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  if (mode === 'month') {
+    const pts: GymEvolutionPoint[] = [];
+    for (const w of matching) {
+      const exs = w.exercises.filter((e) => e.name.toLowerCase() === exerciseName.toLowerCase());
+      let maxLoad = 0;
+      let best1RM = 0;
+      let bestSet = '';
+      for (const ex of exs) {
+        for (const s of ex.sets) {
+          const load = def.isTimed ? s.reps : s.weightKg;
+          const r1 = def.isTimed ? s.reps : calcEstimated1RM(s.weightKg, s.reps);
+          if (load > maxLoad) maxLoad = load;
+          if (r1 > best1RM) {
+            best1RM = r1;
+            bestSet = def.isTimed ? `${s.reps}s` : `${s.weightKg} ${def.unit} × ${s.reps}`;
+          }
+        }
+      }
+      if (maxLoad > 0) {
+        pts.push({ label: formatShortDate(w.date), maxLoad, best1RM, bestSet });
+      }
+    }
+    return pts;
+  }
+
+  const byMonth = new Map<number, { maxLoad: number; best1RM: number; bestSet: string }>();
+  for (const w of matching) {
+    const m = Number(w.date.slice(5, 7));
+    const exs = w.exercises.filter((e) => e.name.toLowerCase() === exerciseName.toLowerCase());
+    for (const ex of exs) {
+      for (const s of ex.sets) {
+        const load = def.isTimed ? s.reps : s.weightKg;
+        const r1 = def.isTimed ? s.reps : calcEstimated1RM(s.weightKg, s.reps);
+        const prev = byMonth.get(m) || { maxLoad: 0, best1RM: 0, bestSet: '' };
+        if (load > prev.maxLoad) prev.maxLoad = load;
+        if (r1 > prev.best1RM) {
+          prev.best1RM = r1;
+          prev.bestSet = def.isTimed ? `${s.reps}s` : `${s.weightKg} ${def.unit} × ${s.reps}`;
+        }
+        byMonth.set(m, prev);
+      }
+    }
+  }
+
+  return Array.from(byMonth.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([m, v]) => ({ label: MONTH_NAMES[m - 1], ...v }));
 }
 
 export interface WeightChartPoint {
@@ -113,7 +514,6 @@ export interface WeightChartPoint {
   label: string;
   weightKg: number;
   movingAvg7: number;
-  bodyFatPct?: number;
 }
 
 export function buildWeightSeries(weights: WeightEntry[], rangeDays?: number): WeightChartPoint[] {
@@ -122,137 +522,15 @@ export function buildWeightSeries(weights: WeightEntry[], rangeDays?: number): W
   const filtered = cutoff ? sorted.filter((w) => w.date >= cutoff) : sorted;
 
   return filtered.map((entry, idx) => {
-    const windowStart = Math.max(0, idx - 6);
-    const slice = filtered.slice(windowStart, idx + 1);
+    const slice = filtered.slice(Math.max(0, idx - 6), idx + 1);
     const avg = slice.reduce((acc, item) => acc + item.weightKg, 0) / slice.length;
     return {
       date: entry.date,
       label: formatShortDate(entry.date),
       weightKg: Number(entry.weightKg.toFixed(1)),
       movingAvg7: Number(avg.toFixed(1)),
-      bodyFatPct: entry.bodyFatPct,
     };
   });
-}
-
-export interface WeeklyRunPoint {
-  weekStart: string;
-  label: string;
-  distanceKm: number;
-  runsCount: number;
-  avgPaceSec: number | null;
-  avgPaceMin: number | null;
-  elevationM: number;
-}
-
-export function buildWeeklyRunStats(runs: Run[], numWeeks = 10): WeeklyRunPoint[] {
-  const currentMonday = getMondayOfWeek(todayIso());
-  const weeks: WeeklyRunPoint[] = [];
-
-  for (let i = numWeeks - 1; i >= 0; i--) {
-    const ws = addDaysIso(currentMonday, -i * 7);
-    const we = addDaysIso(ws, 6);
-    const weekRuns = runs.filter((r) => r.date >= ws && r.date <= we);
-    const distanceKm = weekRuns.reduce((sum, r) => sum + r.distanceKm, 0);
-    const totalSec = weekRuns.reduce((sum, r) => sum + r.durationSec, 0);
-    const elevationM = weekRuns.reduce((sum, r) => sum + (r.elevationGainM || 0), 0);
-    const avgPaceSec = distanceKm > 0 ? totalSec / distanceKm : null;
-
-    weeks.push({
-      weekStart: ws,
-      label: formatShortDate(ws),
-      distanceKm: Number(distanceKm.toFixed(1)),
-      runsCount: weekRuns.length,
-      avgPaceSec: avgPaceSec ? Math.round(avgPaceSec) : null,
-      avgPaceMin: avgPaceSec ? Number((avgPaceSec / 60).toFixed(2)) : null,
-      elevationM: Math.round(elevationM),
-    });
-  }
-
-  return weeks;
-}
-
-export interface ExerciseProgressPoint {
-  date: string;
-  label: string;
-  maxWeightKg: number;
-  best1RM: number;
-  totalVolumeKg: number;
-  bestSetLabel: string;
-}
-
-export function getLoggedExerciseNames(workouts: Workout[]): string[] {
-  const counts = new Map<string, number>();
-  for (const w of workouts) {
-    for (const ex of w.exercises) {
-      counts.set(ex.name, (counts.get(ex.name) || 0) + 1);
-    }
-  }
-  return Array.from(counts.entries())
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([name]) => name);
-}
-
-export function buildExerciseProgress(
-  workouts: Workout[],
-  exerciseName: string
-): {
-  points: ExerciseProgressPoint[];
-  pr1RM: number;
-  prWeightKg: number;
-  prDate: string | null;
-} {
-  const sorted = [...workouts].sort((a, b) => a.date.localeCompare(b.date));
-  const points: ExerciseProgressPoint[] = [];
-  let pr1RM = 0;
-  let prWeightKg = 0;
-  let prDate: string | null = null;
-
-  for (const w of sorted) {
-    const matching = w.exercises.filter(
-      (ex) => ex.name.toLowerCase() === exerciseName.toLowerCase()
-    );
-    if (!matching.length) continue;
-
-    let sessionMaxWeight = 0;
-    let sessionBest1RM = 0;
-    let sessionVol = 0;
-    let bestSetLabel = '';
-
-    for (const ex of matching) {
-      for (const s of ex.sets) {
-        if (s.isWarmup) continue;
-        const est = calcEstimated1RM(s.weightKg, s.reps);
-        sessionVol += s.weightKg * s.reps;
-        if (s.weightKg > sessionMaxWeight) sessionMaxWeight = s.weightKg;
-        if (est > sessionBest1RM) {
-          sessionBest1RM = est;
-          bestSetLabel = `${s.weightKg}kg × ${s.reps}`;
-        }
-      }
-    }
-
-    if (sessionBest1RM > pr1RM) {
-      pr1RM = sessionBest1RM;
-      prDate = w.date;
-    }
-    if (sessionMaxWeight > prWeightKg) {
-      prWeightKg = sessionMaxWeight;
-    }
-
-    if (sessionBest1RM > 0 || sessionMaxWeight > 0) {
-      points.push({
-        date: w.date,
-        label: formatShortDate(w.date),
-        maxWeightKg: Number(sessionMaxWeight.toFixed(1)),
-        best1RM: Number(sessionBest1RM.toFixed(1)),
-        totalVolumeKg: Math.round(sessionVol),
-        bestSetLabel,
-      });
-    }
-  }
-
-  return { points, pr1RM, prWeightKg, prDate };
 }
 
 export interface MuscleVolumeItem {
@@ -266,24 +544,22 @@ export function buildMuscleGroupVolume(
   workouts: Workout[],
   mode: 'thisWeek' | 'last4Weeks'
 ): MuscleVolumeItem[] {
-  const currentMonday = getMondayOfWeek(todayIso());
-  const startDate = mode === 'thisWeek' ? currentMonday : addDaysIso(currentMonday, -21);
+  const mon = getMondayOfWeek(todayIso());
+  const startDate = mode === 'thisWeek' ? mon : addDaysIso(mon, -21);
   const divisor = mode === 'thisWeek' ? 1 : 4;
 
-  const filtered = workouts.filter((w) => w.date >= startDate);
   const map = new Map<MuscleGroup, { sets: number; volumeKg: number }>();
-  for (const g of MUSCLE_GROUPS) {
-    map.set(g, { sets: 0, volumeKg: 0 });
-  }
+  for (const g of MUSCLE_GROUPS) map.set(g, { sets: 0, volumeKg: 0 });
 
-  for (const w of filtered) {
+  for (const w of workouts.filter((x) => x.date >= startDate)) {
     for (const ex of w.exercises) {
       const bucket = map.get(ex.muscleGroup);
       if (!bucket) continue;
+      const def = findExerciseDef(ex.name);
+      const mult = def.unit === 'kg/lado' ? 2 : 1;
       for (const s of ex.sets) {
-        if (s.isWarmup) continue;
         bucket.sets += 1;
-        bucket.volumeKg += (s.weightKg || 0) * (s.reps || 0);
+        if (!def.isTimed) bucket.volumeKg += (s.weightKg || 0) * mult * (s.reps || 0);
       }
     }
   }
@@ -297,109 +573,4 @@ export function buildMuscleGroupVolume(
       weeklyAvgSets: Number((val.sets / divisor).toFixed(1)),
     };
   });
-}
-
-export interface CalendarDayCell {
-  date: string;
-  hasGym: boolean;
-  hasRun: boolean;
-  hasWeight: boolean;
-  gymCount: number;
-  runKm: number;
-  weightKg?: number;
-  isFuture: boolean;
-}
-
-export function buildConsistencyCalendar(
-  workouts: Workout[],
-  runs: Run[],
-  weights: WeightEntry[],
-  weeksCount = 12
-): {
-  weeks: CalendarDayCell[][];
-  activeDaysLast30: number;
-  weeklyStreak: number;
-  totalSessions30: number;
-} {
-  const today = todayIso();
-  const currentMonday = getMondayOfWeek(today);
-  const startMonday = addDaysIso(currentMonday, -(weeksCount - 1) * 7);
-
-  const gymByDate = new Map<string, number>();
-  for (const w of workouts) {
-    gymByDate.set(w.date, (gymByDate.get(w.date) || 0) + 1);
-  }
-
-  const runByDate = new Map<string, number>();
-  for (const r of runs) {
-    runByDate.set(r.date, (runByDate.get(r.date) || 0) + r.distanceKm);
-  }
-
-  const weightByDate = new Map<string, number>();
-  for (const wt of weights) {
-    weightByDate.set(wt.date, wt.weightKg);
-  }
-
-  const weeks: CalendarDayCell[][] = [];
-  for (let w = 0; w < weeksCount; w++) {
-    const col: CalendarDayCell[] = [];
-    for (let d = 0; d < 7; d++) {
-      const iso = addDaysIso(startMonday, w * 7 + d);
-      const gymCount = gymByDate.get(iso) || 0;
-      const runKm = Number((runByDate.get(iso) || 0).toFixed(1));
-      col.push({
-        date: iso,
-        hasGym: gymCount > 0,
-        hasRun: runKm > 0,
-        hasWeight: weightByDate.has(iso),
-        gymCount,
-        runKm,
-        weightKg: weightByDate.get(iso),
-        isFuture: iso > today,
-      });
-    }
-    weeks.push(col);
-  }
-
-  // Last 30 days active days & sessions
-  const cutoff30 = addDaysIso(today, -29);
-  const activeDates30 = new Set<string>();
-  let totalSessions30 = 0;
-  for (const w of workouts) {
-    if (w.date >= cutoff30 && w.date <= today) {
-      activeDates30.add(w.date);
-      totalSessions30 += 1;
-    }
-  }
-  for (const r of runs) {
-    if (r.date >= cutoff30 && r.date <= today) {
-      activeDates30.add(r.date);
-      totalSessions30 += 1;
-    }
-  }
-
-  // Weekly consistency streak (consecutive weeks with >= 2 training sessions, gym or run)
-  let weeklyStreak = 0;
-  for (let w = 0; w < 52; w++) {
-    const ws = addDaysIso(currentMonday, -w * 7);
-    const we = addDaysIso(ws, 6);
-    const count =
-      workouts.filter((x) => x.date >= ws && x.date <= we).length +
-      runs.filter((x) => x.date >= ws && x.date <= we).length;
-    if (count >= 2) {
-      weeklyStreak += 1;
-    } else if (w === 0) {
-      // Current week is still in progress, check previous weeks
-      continue;
-    } else {
-      break;
-    }
-  }
-
-  return {
-    weeks,
-    activeDaysLast30: activeDates30.size,
-    weeklyStreak,
-    totalSessions30,
-  };
 }
