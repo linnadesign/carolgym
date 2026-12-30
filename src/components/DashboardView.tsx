@@ -11,7 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import { ALL_EXERCISES, MUSCLE_COLORS } from '../data/routines';
-import type { RoutineId, Run, WeightEntry, Workout } from '../types';
+import type { PeriodEntry, RoutineId, Run, WeightEntry, Workout } from '../types';
 import {
   addDaysIso,
   buildMonthlyCalendar,
@@ -23,15 +23,24 @@ import {
   formatShortDate,
   getExerciseRecommendation,
   getMondayOfWeek,
+  getPeriodDayInfo,
   shiftMonth,
   todayIso,
 } from '../utils/metrics';
-import { GymNavIcon, RunningNavIcon, SparkIcon, TrophyIcon, WeightNavIcon } from './Icons';
+import {
+  DropletBadgeIcon,
+  GymNavIcon,
+  RunningNavIcon,
+  SparkIcon,
+  TrophyIcon,
+  WeightNavIcon,
+} from './Icons';
 
 interface DashboardViewProps {
   workouts: Workout[];
   runs: Run[];
   weights: WeightEntry[];
+  periods: PeriodEntry[];
   onStartRoutine: (id: RoutineId) => void;
   onGoRunning: () => void;
   onGoWeight: () => void;
@@ -42,6 +51,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   workouts,
   runs,
   weights,
+  periods,
   onStartRoutine,
   onGoRunning,
   onGoWeight,
@@ -90,15 +100,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           iso,
           hasG: workouts.some((w) => w.date === iso),
           hasR: runs.some((r) => r.date === iso),
+          isPeriod: getPeriodDayInfo(iso, periods, today).isPeriod,
           isToday: iso === today,
         };
       }),
-    [mon, workouts, runs, today]
+    [mon, workouts, runs, periods, today]
   );
 
   const monthCal = useMemo(
-    () => buildMonthlyCalendar(calMonth, workouts, runs, weights),
-    [calMonth, workouts, runs, weights]
+    () => buildMonthlyCalendar(calMonth, workouts, runs, weights, periods),
+    [calMonth, workouts, runs, weights, periods]
   );
   const selectedCell = useMemo(
     () => monthCal.cells.find((c) => c && c.iso === selectedDayIso) || null,
@@ -221,16 +232,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 } else if (d.hasR) {
                   bg = '#FE8616';
                   fg = '#FFFFFF';
+                } else if (d.isPeriod) {
+                  bg = '#FFE4EC';
+                  fg = '#BE123C';
                 }
                 return (
                   <div key={d.iso} className="flex flex-col items-center">
                     <div
-                      className={`h-9 w-9 rounded-full flex items-center justify-center text-xs font-extrabold ${
+                      className={`relative h-9 w-9 rounded-full flex items-center justify-center text-xs font-extrabold ${
                         d.isToday ? 'ring-2 ring-[#161618] ring-offset-2 ring-offset-white' : ''
                       }`}
                       style={{ background: bg, color: fg }}
                     >
                       {d.lbl}
+                      {d.isPeriod && (
+                        <span
+                          title="Con regla"
+                          className="absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full bg-[#E11D48] ring-2 ring-white"
+                        />
+                      )}
                     </div>
                   </div>
                 );
@@ -360,7 +380,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <h2 className="text-base font-extrabold">Calendario de entrenos</h2>
             <p className="text-xs text-[#6B6A6E]">
               {monthCal.monthGymCount} gym · {monthCal.monthRunCount} running ({monthCal.monthKm}{' '}
-              km) este mes
+              km)
+              {monthCal.monthPeriodDays > 0 ? ` · ${monthCal.monthPeriodDays} d regla` : ''} este mes
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -415,6 +436,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             } else if (hasR) {
               bg = '#FE8616';
               fg = '#FFFFFF';
+            } else if (c.isPeriod) {
+              bg = '#FFE4EC';
+              fg = '#BE123C';
             } else if (c.weightKg) {
               bg = '#F2EFE8';
               fg = '#161618';
@@ -429,12 +453,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 className="flex flex-col items-center justify-center py-1 active:scale-95 transition"
               >
                 <span
-                  className={`h-9 w-9 rounded-full flex items-center justify-center text-xs font-extrabold ${
+                  className={`relative h-9 w-9 rounded-full flex items-center justify-center text-xs font-extrabold ${
                     isSel ? 'ring-2 ring-[#161618] ring-offset-2 ring-offset-white' : ''
                   }`}
                   style={{ background: bg, color: fg }}
                 >
                   {c.day}
+                  {c.isPeriod && (
+                    <span
+                      title={`Con regla · Día ${c.periodDay}`}
+                      className="absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full bg-[#E11D48] ring-2 ring-white"
+                    />
+                  )}
                 </span>
               </button>
             );
@@ -454,15 +484,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <span className="inline-flex items-center gap-1.5">
             <span className="h-3 w-3 rounded-full bg-[#FF66A9]" /> Carrera oficial
           </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-3 w-3 rounded-full bg-[#FFE4EC] border-2 border-[#E11D48]" /> Regla
+          </span>
         </div>
 
         {selectedCell && (
           <div className="rounded-2xl bg-[#FAF7F2] p-3.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black text-[#161618]">
-                {formatShortDate(selectedCell.iso)}
-                {selectedCell.isToday ? ' · Hoy' : ''}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-black text-[#161618]">
+                  {formatShortDate(selectedCell.iso)}
+                  {selectedCell.isToday ? ' · Hoy' : ''}
+                </span>
+                {selectedCell.isPeriod && (
+                  <span className="rounded-full bg-[#FFE4EC] text-[#BE123C] px-2.5 py-0.5 text-xs font-extrabold inline-flex items-center gap-1">
+                    <DropletBadgeIcon size={11} color="#E11D48" /> Con regla · Día{' '}
+                    {selectedCell.periodDay}
+                  </span>
+                )}
+              </div>
               {selectedCell.weightKg !== undefined && (
                 <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-extrabold">
                   {selectedCell.weightKg} kg

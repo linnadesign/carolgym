@@ -1,15 +1,17 @@
 rules_version = '2';
 
 // Assumed Data Model:
-// - Collection workouts/{workoutId}: ownerId: string (required, immutable, <=128), routineId: string (optional, rutina1|rutina2), title: string (required, 1..100), date: string (required, YYYY-MM-DD), durationMin: number (optional, 1..600), notes: string (optional, <=500), exercises: list (required, 0..10), totalVolumeKg: number (required, 0..500000), totalSets: number (required, 0..300), muscleGroups: list (required, 0..7, only valid groups), createdAt: string (required, immutable, ISO-8601), updatedAt: string (required, ISO-8601)
+// - Collection workouts/{workoutId}: ownerId: string (required, immutable, <=128), routineId: string (optional, rutina1|rutina2), title: string (required, 1..100), date: string (required, YYYY-MM-DD), durationMin: number (optional, 1..600), notes: string (optional, <=500), exercises: list (required, 0..10, each with 1..10 validated sets), totalVolumeKg: number (required, 0..500000), totalSets: number (required, 0..300), muscleGroups: list (required, 0..7, only valid groups), createdAt: string (required, immutable, ISO-8601), updatedAt: string (required, ISO-8601)
 // - Collection runs/{runId}: ownerId: string (required, immutable, <=128), title: string (required, 1..140), date: string (required, YYYY-MM-DD), distanceKm: number (required, >0..500), durationSec: number (required, >0..86400), paceSecPerKm: number (required, 60..7200), avgHeartRate: number (optional, 30..250), maxHeartRate: number (optional, 30..260), surface: string (required, outdoor|treadmill), isRace: bool (optional), source: string (required, photo|manual|import), notes: string (optional, <=500), createdAt: string (required, immutable, ISO-8601)
 // - Collection weights/{weightId}: ownerId: string (required, immutable, <=128), date: string (required, YYYY-MM-DD), weightKg: number (required, 20..350), bodyFatPct: number (optional, 2..70), notes: string (optional, <=300), createdAt: string (required, immutable, ISO-8601)
+// - Collection periods/{periodId}: ownerId: string (required, immutable, <=128), startDate: string (required, YYYY-MM-DD), endDate: string (optional, YYYY-MM-DD, >= startDate), notes: string (optional, <=300), createdAt: string (required, immutable, ISO-8601), updatedAt: string (required, ISO-8601)
 // - Collection userSettings/{userId}: ownerId: string (required, immutable, ==userId), geminiApiKey: string (optional, <=120), historySeeded: bool (optional), updatedAt: string (required, ISO-8601)
 //
 // Access Matrix:
 // - workouts/{workoutId}: get/list/delete: owner (resource.data.ownerId == request.auth.uid); create: authenticated owner; update: owner (immutable: ownerId, createdAt)
 // - runs/{runId}: get/list/delete: owner (resource.data.ownerId == request.auth.uid); create: authenticated owner; update: owner (immutable: ownerId, createdAt)
 // - weights/{weightId}: get/list/delete: owner (resource.data.ownerId == request.auth.uid); create: authenticated owner; update: owner (immutable: ownerId, createdAt)
+// - periods/{periodId}: get/list/delete: owner (resource.data.ownerId == request.auth.uid); create: authenticated owner; update: owner (immutable: ownerId, createdAt)
 // - userSettings/{userId}: get/delete: owner (request.auth.uid == userId), list: denied; create: owner (ownerId == userId); update: owner (immutable: ownerId)
 
 service cloud.firestore {
@@ -49,13 +51,38 @@ service cloud.firestore {
       return val in ['Pecho', 'Espalda', 'Piernas', 'Glúteos', 'Hombros', 'Brazos', 'Core'];
     }
 
+    function isValidExerciseSet(s) {
+      return s is map
+        && s.keys().hasAll(['weightKg', 'reps'])
+        && s.keys().hasOnly(['weightKg', 'reps', 'done'])
+        && s.weightKg is number && s.weightKg >= 0 && s.weightKg <= 1000
+        && s.reps is number && s.reps >= 1 && s.reps <= 500
+        && (!('done' in s) || s.done is bool);
+    }
+
+    function areValidSets(sets) {
+      return sets is list
+        && sets.size() >= 1
+        && sets.size() <= 10
+        && (sets.size() < 1 || isValidExerciseSet(sets[0]))
+        && (sets.size() < 2 || isValidExerciseSet(sets[1]))
+        && (sets.size() < 3 || isValidExerciseSet(sets[2]))
+        && (sets.size() < 4 || isValidExerciseSet(sets[3]))
+        && (sets.size() < 5 || isValidExerciseSet(sets[4]))
+        && (sets.size() < 6 || isValidExerciseSet(sets[5]))
+        && (sets.size() < 7 || isValidExerciseSet(sets[6]))
+        && (sets.size() < 8 || isValidExerciseSet(sets[7]))
+        && (sets.size() < 9 || isValidExerciseSet(sets[8]))
+        && (sets.size() < 10 || isValidExerciseSet(sets[9]));
+    }
+
     function isValidExerciseEntry(ex) {
       return ex is map
         && ex.keys().hasAll(['name', 'muscleGroup', 'sets'])
         && ex.keys().hasOnly(['name', 'muscleGroup', 'sets'])
         && ex.name is string && ex.name.size() > 0 && ex.name.size() <= 80
         && isValidMuscleGroup(ex.muscleGroup)
-        && ex.sets is list && ex.sets.size() >= 1 && ex.sets.size() <= 15;
+        && areValidSets(ex.sets);
     }
 
     function areValidExercises(list) {
@@ -132,6 +159,17 @@ service cloud.firestore {
         && isValidIsoTimestamp(data.createdAt);
     }
 
+    function isValidPeriod(data) {
+      return hasRequiredFields(data, ['ownerId', 'startDate', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['ownerId', 'startDate', 'endDate', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && isValidIsoDate(data.startDate)
+        && (!('endDate' in data) || (isValidIsoDate(data.endDate) && data.endDate >= data.startDate))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
     function isValidUserSettings(data) {
       return hasRequiredFields(data, ['ownerId', 'updatedAt'])
         && hasOnlyAllowedFields(data, ['ownerId', 'geminiApiKey', 'historySeeded', 'updatedAt'])
@@ -174,6 +212,18 @@ service cloud.firestore {
         && resource.data.ownerId == request.auth.uid
         && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
         && isValidWeight(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /periods/{periodId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidPeriod(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidPeriod(request.resource.data);
       allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
     }
 

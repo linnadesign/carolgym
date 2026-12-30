@@ -17,6 +17,8 @@ Web app móvil (PWA instalable en iOS y Android) pensada para llevar tus **2 rut
   - Destaca tus **carreras oficiales** y muestra la **evolución de km y ritmo** filtrable por **mes** o **año**.
 - **Peso corporal:**
   - Registro rápido de peso, media móvil de 7 días y evolución histórica.
+- **Regla / Ciclo:**
+  - Registra cuándo te viene y cuándo se va (con 1 toque o fechas anteriores), marca automáticamente esos días en el calendario de entrenos, en tus sesiones de Gym y en tus carreras de Running, y compara tu ritmo, pulso y volumen con regla vs sin regla.
 
 ## Instalar en el móvil
 

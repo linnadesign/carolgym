@@ -11,32 +11,38 @@ import {
   YAxis,
 } from 'recharts';
 import { Trash2 } from 'lucide-react';
-import type { Run } from '../types';
+import type { PeriodEntry, Run } from '../types';
 import {
   buildRunningEvolution,
   formatDuration,
   formatMonthLabel,
   formatPace,
   formatShortDate,
+  getPeriodDayInfo,
   todayIso,
 } from '../utils/metrics';
-import { RunningNavIcon, TrophyIcon } from './Icons';
+import { DropletBadgeIcon, RunningNavIcon, TrophyIcon } from './Icons';
 
 interface RunningViewProps {
   runs: Run[];
+  periods: PeriodEntry[];
   onToggleRace: (run: Run) => Promise<void>;
   onDeleteRun: (id: string) => Promise<void>;
+  onOpenPhotoModal: () => void;
 }
 
 export const RunningView: React.FC<RunningViewProps> = ({
   runs,
+  periods,
   onToggleRace,
   onDeleteRun,
+  onOpenPhotoModal,
 }) => {
+  const today = todayIso();
   const [chartMode, setChartMode] = useState<'month' | 'year'>('year');
-  const [chartMonth, setChartMonth] = useState(todayIso().slice(0, 7));
-  const [chartYear, setChartYear] = useState(todayIso().slice(0, 4));
-  const [filter, setFilter] = useState<'all' | 'races' | 'outdoor' | 'treadmill'>('all');
+  const [chartMonth, setChartMonth] = useState(today.slice(0, 7));
+  const [chartYear, setChartYear] = useState(today.slice(0, 4));
+  const [filter, setFilter] = useState<'all' | 'races' | 'outdoor' | 'treadmill' | 'period'>('all');
 
   const sorted = useMemo(
     () => [...runs].sort((a, b) => b.date.localeCompare(a.date)),
@@ -44,20 +50,24 @@ export const RunningView: React.FC<RunningViewProps> = ({
   );
   const races = useMemo(() => sorted.filter((r) => r.isRace), [sorted]);
   const outdoorRuns = useMemo(() => sorted.filter((r) => r.surface === 'outdoor'), [sorted]);
+  const periodRuns = useMemo(
+    () => sorted.filter((r) => getPeriodDayInfo(r.date, periods, today).isPeriod),
+    [sorted, periods, today]
+  );
 
   const availableMonths = useMemo(() => {
     const ms = Array.from(new Set(runs.map((r) => r.date.slice(0, 7)))).sort((a, b) =>
       b.localeCompare(a)
     );
-    return ms.length ? ms : [todayIso().slice(0, 7)];
-  }, [runs]);
+    return ms.length ? ms : [today.slice(0, 7)];
+  }, [runs, today]);
 
   const availableYears = useMemo(() => {
     const ys = Array.from(new Set(runs.map((r) => r.date.slice(0, 4)))).sort((a, b) =>
       b.localeCompare(a)
     );
-    return ys.length ? ys : [todayIso().slice(0, 4)];
-  }, [runs]);
+    return ys.length ? ys : [today.slice(0, 4)];
+  }, [runs, today]);
 
   const activeMonth = availableMonths.includes(chartMonth) ? chartMonth : availableMonths[0];
   const activeYear = availableYears.includes(chartYear) ? chartYear : availableYears[0];
@@ -75,8 +85,9 @@ export const RunningView: React.FC<RunningViewProps> = ({
     if (filter === 'races') return races;
     if (filter === 'outdoor') return outdoorRuns;
     if (filter === 'treadmill') return sorted.filter((r) => r.surface === 'treadmill');
+    if (filter === 'period') return periodRuns;
     return sorted;
-  }, [filter, races, outdoorRuns, sorted]);
+  }, [filter, races, outdoorRuns, periodRuns, sorted]);
 
   const stats = useMemo(() => {
     const totalKm = Number(sorted.reduce((s, r) => s + r.distanceKm, 0).toFixed(1));
@@ -267,96 +278,120 @@ export const RunningView: React.FC<RunningViewProps> = ({
         </div>
       </div>
 
-      {/* Filter Pills */}
-      <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
-        {([
-          ['all', `Todos (${sorted.length})`],
-          ['races', `Carreras (${races.length})`],
-          ['outdoor', `Aire libre (${outdoorRuns.length})`],
-          ['treadmill', `Cinta (${sorted.length - outdoorRuns.length})`],
-        ] as const).map(([id, lbl]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setFilter(id)}
-            className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-extrabold ${
-              filter === id
-                ? 'bg-[#161618] text-[#D9FB5F]'
-                : 'bg-white border border-[#161618]/10 text-[#55545A]'
-            }`}
-          >
-            {lbl}
-          </button>
-        ))}
+      {/* Filter Pills + Quick Photo Upload */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+          {([
+            ['all', `Todos (${sorted.length})`],
+            ['races', `Carreras (${races.length})`],
+            ['outdoor', `Aire libre (${outdoorRuns.length})`],
+            ['treadmill', `Cinta (${sorted.length - outdoorRuns.length})`],
+            ['period', `Con regla (${periodRuns.length})`],
+          ] as const).map(([id, lbl]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setFilter(id)}
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-extrabold ${
+                filter === id
+                  ? id === 'period'
+                    ? 'bg-[#E11D48] text-white'
+                    : 'bg-[#161618] text-[#D9FB5F]'
+                  : 'bg-white border border-[#161618]/10 text-[#55545A]'
+              }`}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={onOpenPhotoModal}
+          className="rounded-full bg-[#FE8616] text-white px-3.5 py-1.5 text-xs font-extrabold shadow-sm active:scale-95 transition"
+        >
+          Subir foto
+        </button>
       </div>
 
       {/* Runs List */}
       <div className="space-y-2">
-        {shown.map((r) => (
-          <div
-            key={r.id}
-            className={`bento-card p-3.5 flex items-center justify-between gap-2 ${
-              r.isRace ? 'ring-2 ring-[#FF66A9]' : ''
-            }`}
-          >
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-extrabold truncate inline-flex items-center gap-1.5">
-                  {r.isRace ? (
-                    <TrophyIcon size={14} color="#FF66A9" />
-                  ) : (
-                    <RunningNavIcon
-                      className={`h-3.5 w-3.5 ${
-                        r.surface === 'treadmill' ? 'text-[#7B46F8]' : 'text-[#FE8616]'
-                      }`}
-                    />
+        {shown.map((r) => {
+          const pInfo = getPeriodDayInfo(r.date, periods, today);
+          return (
+            <div
+              key={r.id}
+              className={`bento-card p-3.5 flex items-center justify-between gap-2 ${
+                r.isRace
+                  ? 'ring-2 ring-[#FF66A9]'
+                  : pInfo.isPeriod
+                    ? 'ring-1 ring-[#E11D48]/35'
+                    : ''
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-sm font-extrabold truncate inline-flex items-center gap-1.5">
+                    {r.isRace ? (
+                      <TrophyIcon size={14} color="#FF66A9" />
+                    ) : (
+                      <RunningNavIcon
+                        className={`h-3.5 w-3.5 ${
+                          r.surface === 'treadmill' ? 'text-[#7B46F8]' : 'text-[#FE8616]'
+                        }`}
+                      />
+                    )}
+                    {r.title}
+                  </span>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                      r.surface === 'treadmill'
+                        ? 'bg-[#EDE4FF] text-[#7B46F8]'
+                        : 'bg-[#FFF0DF] text-[#D95B00]'
+                    }`}
+                  >
+                    {r.surface === 'treadmill' ? 'Cinta' : 'Aire libre'}
+                  </span>
+                  {pInfo.isPeriod && (
+                    <span className="shrink-0 rounded-full bg-[#FFE4EC] text-[#BE123C] px-2.5 py-0.5 text-xs font-extrabold inline-flex items-center gap-1">
+                      <DropletBadgeIcon size={11} color="#E11D48" /> Regla · D{pInfo.dayNumber}
+                    </span>
                   )}
-                  {r.title}
-                </span>
-                <span
-                  className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                    r.surface === 'treadmill'
-                      ? 'bg-[#EDE4FF] text-[#7B46F8]'
-                      : 'bg-[#FFF0DF] text-[#D95B00]'
+                </div>
+                <div className="mt-1 flex flex-wrap gap-3 text-xs text-[#6B6A6E]">
+                  <span className="font-semibold">{formatShortDate(r.date)}</span>
+                  <strong className="text-[#161618]">{r.distanceKm} km</strong>
+                  <span className="text-[#7B46F8] font-mono font-bold">
+                    {formatPace(r.paceSecPerKm)} /km
+                  </span>
+                  <span>{formatDuration(r.durationSec)}</span>
+                  {r.avgHeartRate && (
+                    <span className="text-[#FF66A9] font-bold">♥ {r.avgHeartRate}</span>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onToggleRace(r)}
+                  title="Marcar o desmarcar como carrera oficial"
+                  className={`h-9 w-9 rounded-full flex items-center justify-center ${
+                    r.isRace ? 'bg-[#FF66A9]' : 'bg-[#FAF7F2]'
                   }`}
                 >
-                  {r.surface === 'treadmill' ? 'Cinta' : 'Aire libre'}
-                </span>
-              </div>
-              <div className="mt-1 flex flex-wrap gap-3 text-xs text-[#6B6A6E]">
-                <span className="font-semibold">{formatShortDate(r.date)}</span>
-                <strong className="text-[#161618]">{r.distanceKm} km</strong>
-                <span className="text-[#7B46F8] font-mono font-bold">
-                  {formatPace(r.paceSecPerKm)} /km
-                </span>
-                <span>{formatDuration(r.durationSec)}</span>
-                {r.avgHeartRate && (
-                  <span className="text-[#FF66A9] font-bold">♥ {r.avgHeartRate}</span>
-                )}
+                  <TrophyIcon size={15} color={r.isRace ? '#FFFFFF' : '#6B6A6E'} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDeleteRun(r.id)}
+                  className="h-9 w-9 rounded-full bg-[#FAF7F2] hover:bg-red-50 text-[#6B6A6E] hover:text-red-500 flex items-center justify-center"
+                  aria-label="Eliminar carrera"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => onToggleRace(r)}
-                title="Marcar o desmarcar como carrera oficial"
-                className={`h-9 w-9 rounded-full flex items-center justify-center ${
-                  r.isRace ? 'bg-[#FF66A9]' : 'bg-[#FAF7F2]'
-                }`}
-              >
-                <TrophyIcon size={15} color={r.isRace ? '#FFFFFF' : '#6B6A6E'} />
-              </button>
-              <button
-                type="button"
-                onClick={() => onDeleteRun(r.id)}
-                className="h-9 w-9 rounded-full bg-[#FAF7F2] hover:bg-red-50 text-[#6B6A6E] hover:text-red-500 flex items-center justify-center"
-                aria-label="Eliminar carrera"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

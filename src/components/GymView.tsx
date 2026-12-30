@@ -10,7 +10,7 @@ import {
 } from 'recharts';
 import { Trash2 } from 'lucide-react';
 import { ALL_EXERCISES, findExerciseDef, ROUTINES } from '../data/routines';
-import type { RoutineId, Workout, WorkoutExercise } from '../types';
+import type { PeriodEntry, RoutineId, Workout, WorkoutExercise } from '../types';
 import {
   buildGymEvolution,
   calcEstimated1RM,
@@ -18,12 +18,14 @@ import {
   formatMonthLabel,
   formatShortDate,
   getExerciseRecommendation,
+  getPeriodDayInfo,
   todayIso,
 } from '../utils/metrics';
-import { SparkIcon, TimerIcon } from './Icons';
+import { DropletBadgeIcon, SparkIcon, TimerIcon } from './Icons';
 
 interface GymViewProps {
   workouts: Workout[];
+  periods: PeriodEntry[];
   onSaveWorkout: (
     data: Omit<Workout, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
     editingId?: string
@@ -35,6 +37,7 @@ interface GymViewProps {
 
 export const GymView: React.FC<GymViewProps> = ({
   workouts,
+  periods,
   onSaveWorkout,
   onDeleteWorkout,
   startRoutineSignal,
@@ -56,6 +59,10 @@ export const GymView: React.FC<GymViewProps> = ({
   const [chartMode, setChartMode] = useState<'month' | 'year'>('month');
   const [chartMonth, setChartMonth] = useState(todayIso().slice(0, 7));
   const [chartYear, setChartYear] = useState(todayIso().slice(0, 4));
+
+  const today = todayIso();
+  const todayPeriodInfo = useMemo(() => getPeriodDayInfo(today, periods, today), [periods, today]);
+  const editorPeriodInfo = useMemo(() => getPeriodDayInfo(date, periods, today), [date, periods, today]);
 
   const startRoutine = (routineId: RoutineId) => {
     const rt = ROUTINES[routineId];
@@ -140,7 +147,7 @@ export const GymView: React.FC<GymViewProps> = ({
   const addSet = (exIdx: number) => {
     setExercises((prev) =>
       prev.map((ex, i) => {
-        if (i !== exIdx) return ex;
+        if (i !== exIdx || ex.sets.length >= 10) return ex;
         const last = ex.sets[ex.sets.length - 1] || { weightKg: 0, reps: 8 };
         return {
           ...ex,
@@ -211,7 +218,14 @@ export const GymView: React.FC<GymViewProps> = ({
             Cancelar
           </button>
           <div className="text-center">
-            <p className="text-sm font-black">{title}</p>
+            <p className="text-sm font-black inline-flex items-center gap-1.5">
+              {title}
+              {editorPeriodInfo.isPeriod && (
+                <span className="rounded-full bg-[#FFE4EC] text-[#BE123C] px-2 py-0.5 text-[11px] font-extrabold inline-flex items-center gap-0.5">
+                  <DropletBadgeIcon size={10} color="#E11D48" /> D{editorPeriodInfo.dayNumber}
+                </span>
+              )}
+            </p>
             <p className="text-xs font-bold text-[#7B46F8]">
               {draftSummary.totalSets} series · {draftSummary.totalVolumeKg.toLocaleString()} kg
             </p>
@@ -404,6 +418,16 @@ export const GymView: React.FC<GymViewProps> = ({
 
   return (
     <div className="space-y-5">
+      {todayPeriodInfo.isPeriod && (
+        <div className="rounded-[22px] bg-[#FFE4EC] border border-[#E11D48]/20 px-4 py-3 flex items-center gap-2.5 text-xs font-bold text-[#9F1239]">
+          <DropletBadgeIcon size={15} color="#E11D48" />
+          <span>
+            Hoy estás con la regla (Día {todayPeriodInfo.dayNumber}). Tu sesión de hoy se marcará
+            automáticamente; escucha tu cuerpo si hoy toca mantener carga.
+          </span>
+        </div>
+      )}
+
       {/* ONLY YOUR 2 ROUTINES */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {[ROUTINES.rutina1, ROUTINES.rutina2].map((rt) => {
@@ -608,19 +632,28 @@ export const GymView: React.FC<GymViewProps> = ({
         {history.map((w) => {
           const open = expandedId === w.id;
           const hasDetails = w.exercises && w.exercises.length > 0;
+          const pInfo = getPeriodDayInfo(w.date, periods, today);
           return (
-            <div key={w.id} className="bento-card overflow-hidden">
+            <div
+              key={w.id}
+              className={`bento-card overflow-hidden ${pInfo.isPeriod ? 'ring-1 ring-[#E11D48]/35' : ''}`}
+            >
               <div className="p-4 flex items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => hasDetails && setExpandedId(open ? null : w.id)}
                   className="flex-1 text-left min-w-0"
                 >
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-sm font-extrabold truncate">{w.title}</span>
                     <span className="rounded-full bg-[#FAF7F2] px-2.5 py-0.5 text-xs font-bold text-[#6B6A6E] shrink-0">
                       {formatShortDate(w.date)}
                     </span>
+                    {pInfo.isPeriod && (
+                      <span className="rounded-full bg-[#FFE4EC] text-[#BE123C] px-2.5 py-0.5 text-xs font-extrabold inline-flex items-center gap-1 shrink-0">
+                        <DropletBadgeIcon size={11} color="#E11D48" /> Regla · D{pInfo.dayNumber}
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-[#6B6A6E] mt-1">
                     {hasDetails

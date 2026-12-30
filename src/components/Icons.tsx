@@ -184,12 +184,47 @@ export const WeightNavIcon: React.FC<{ active?: boolean; className?: string }> =
   </svg>
 );
 
-export const SettingsSlidersIcon: React.FC<{ className?: string }> = ({ className = 'h-5 w-5' }) => (
-  <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
-    <line x1="4" y1="7" x2="20" y2="7" />
-    <circle cx="9" cy="7" r="2.4" fill="#D9FB5F" stroke="#161618" strokeWidth="2" />
-    <line x1="4" y1="17" x2="20" y2="17" />
-    <circle cx="15" cy="17" r="2.4" fill="#FF66A9" stroke="#161618" strokeWidth="2" />
+export const PeriodNavIcon: React.FC<{ active?: boolean; className?: string }> = ({
+  active,
+  className = 'h-6 w-6',
+}) => (
+  <svg viewBox="0 0 28 28" className={className} fill="none">
+    <path
+      d="M14 4.2C14 4.2 6.8 12.1 6.8 17.2C6.8 21.3 10 24.2 14 24.2C18 24.2 21.2 21.3 21.2 17.2C21.2 12.1 14 4.2 14 4.2Z"
+      fill={active ? '#FF3B6B' : 'none'}
+      stroke={active ? '#FF3B6B' : 'currentColor'}
+      strokeWidth="2.1"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M11 17.2C11 19 12.2 20.3 13.8 20.6"
+      stroke={active ? '#FFFFFF' : 'currentColor'}
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeOpacity={active ? 0.9 : 0.6}
+    />
+  </svg>
+);
+
+export const DropletBadgeIcon: React.FC<{ size?: number; color?: string }> = ({
+  size = 13,
+  color = '#E11D48',
+}) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className="inline-block shrink-0">
+    <path
+      d="M12 3C12 3 6 10.1 6 14.5C6 18 8.7 21 12 21C15.3 21 18 18 18 14.5C18 10.1 12 3 12 3Z"
+      fill={color}
+      stroke={color}
+      strokeWidth="1.5"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M9.6 14.8C9.6 16.2 10.5 17.2 11.7 17.5"
+      stroke="#FFFFFF"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeOpacity="0.85"
+    />
   </svg>
 );
 

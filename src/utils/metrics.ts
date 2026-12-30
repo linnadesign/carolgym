@@ -2,6 +2,7 @@ import { findExerciseDef } from '../data/routines';
 import {
   MUSCLE_GROUPS,
   type MuscleGroup,
+  type PeriodEntry,
   type RoutineExerciseDef,
   type Run,
   type WeightEntry,
@@ -52,6 +53,14 @@ export function addDaysIso(iso: string, delta: number): string {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
     dt.getDate()
   ).padStart(2, '0')}`;
+}
+
+export function diffDaysIso(startIso: string, endIso: string): number {
+  const [y1, m1, d1] = startIso.split('-').map(Number);
+  const [y2, m2, d2] = endIso.split('-').map(Number);
+  const t1 = Date.UTC(y1, m1 - 1, d1);
+  const t2 = Date.UTC(y2, m2 - 1, d2);
+  return Math.round((t2 - t1) / 86400000);
 }
 
 export function getMondayOfWeek(iso: string): string {
@@ -266,12 +275,139 @@ export function getExerciseRecommendation(
   };
 }
 
+export interface PeriodDayInfo {
+  isPeriod: boolean;
+  dayNumber?: number;
+  period?: PeriodEntry;
+}
+
+export function getPeriodDayInfo(
+  isoDate: string,
+  periods: PeriodEntry[],
+  today: string = todayIso()
+): PeriodDayInfo {
+  for (const p of periods) {
+    const effectiveEnd = p.endDate || today;
+    if (isoDate >= p.startDate && isoDate <= effectiveEnd) {
+      return {
+        isPeriod: true,
+        dayNumber: diffDaysIso(p.startDate, isoDate) + 1,
+        period: p,
+      };
+    }
+  }
+  return { isPeriod: false };
+}
+
+export interface CycleAnalytics {
+  activePeriod: PeriodEntry | null;
+  activePeriodDay: number | null;
+  currentCycleDay: number | null;
+  avgCycleDays: number | null;
+  avgPeriodDays: number | null;
+  nextEstimatedStart: string | null;
+  runsOnPeriod: Run[];
+  runsOffPeriod: Run[];
+  avgPaceOnPeriod: number | null;
+  avgPaceOffPeriod: number | null;
+  avgHrOnPeriod: number | null;
+  avgHrOffPeriod: number | null;
+  workoutsOnPeriod: Workout[];
+  workoutsOffPeriod: Workout[];
+  avgVolOnPeriod: number | null;
+  avgVolOffPeriod: number | null;
+}
+
+export function computeCycleAnalytics(
+  periods: PeriodEntry[],
+  workouts: Workout[],
+  runs: Run[],
+  today: string = todayIso()
+): CycleAnalytics {
+  const sortedDesc = [...periods].sort((a, b) => b.startDate.localeCompare(a.startDate));
+  const sortedAsc = [...periods].sort((a, b) => a.startDate.localeCompare(b.startDate));
+
+  const activePeriod =
+    sortedDesc.find((p) => !p.endDate && p.startDate <= today) ||
+    sortedDesc.find((p) => p.startDate <= today && Boolean(p.endDate && p.endDate >= today)) ||
+    null;
+
+  const activePeriodDay = activePeriod ? diffDaysIso(activePeriod.startDate, today) + 1 : null;
+  const latestStart = sortedDesc[0]?.startDate || null;
+  const currentCycleDay =
+    latestStart && latestStart <= today ? diffDaysIso(latestStart, today) + 1 : null;
+
+  const cycleLengths: number[] = [];
+  for (let i = 1; i < sortedAsc.length; i++) {
+    const gap = diffDaysIso(sortedAsc[i - 1].startDate, sortedAsc[i].startDate);
+    if (gap >= 15 && gap <= 60) cycleLengths.push(gap);
+  }
+  const avgCycleDays = cycleLengths.length
+    ? Math.round(cycleLengths.reduce((a, b) => a + b, 0) / cycleLengths.length)
+    : null;
+
+  const periodLengths = sortedAsc
+    .filter((p) => Boolean(p.endDate))
+    .map((p) => diffDaysIso(p.startDate, p.endDate!) + 1)
+    .filter((d) => d >= 1 && d <= 15);
+  const avgPeriodDays = periodLengths.length
+    ? Number((periodLengths.reduce((a, b) => a + b, 0) / periodLengths.length).toFixed(1))
+    : null;
+
+  const nextEstimatedStart = latestStart
+    ? addDaysIso(latestStart, avgCycleDays || 28)
+    : null;
+
+  const runsOnPeriod = runs.filter((r) => getPeriodDayInfo(r.date, periods, today).isPeriod);
+  const runsOffPeriod = runs.filter((r) => !getPeriodDayInfo(r.date, periods, today).isPeriod);
+
+  const avgPace = (arr: Run[]) => {
+    const km = arr.reduce((s, r) => s + r.distanceKm, 0);
+    const sec = arr.reduce((s, r) => s + r.durationSec, 0);
+    return km > 0 ? Math.round(sec / km) : null;
+  };
+  const avgHr = (arr: Run[]) => {
+    const withHr = arr.filter((r) => typeof r.avgHeartRate === 'number' && r.avgHeartRate > 0);
+    if (!withHr.length) return null;
+    return Math.round(withHr.reduce((s, r) => s + (r.avgHeartRate || 0), 0) / withHr.length);
+  };
+
+  const workoutsOnPeriod = workouts.filter((w) => getPeriodDayInfo(w.date, periods, today).isPeriod);
+  const workoutsOffPeriod = workouts.filter((w) => !getPeriodDayInfo(w.date, periods, today).isPeriod);
+  const avgVol = (arr: Workout[]) => {
+    const detailed = arr.filter((w) => w.totalVolumeKg > 0);
+    if (!detailed.length) return null;
+    return Math.round(detailed.reduce((s, w) => s + w.totalVolumeKg, 0) / detailed.length);
+  };
+
+  return {
+    activePeriod,
+    activePeriodDay,
+    currentCycleDay,
+    avgCycleDays,
+    avgPeriodDays,
+    nextEstimatedStart,
+    runsOnPeriod,
+    runsOffPeriod,
+    avgPaceOnPeriod: avgPace(runsOnPeriod),
+    avgPaceOffPeriod: avgPace(runsOffPeriod),
+    avgHrOnPeriod: avgHr(runsOnPeriod),
+    avgHrOffPeriod: avgHr(runsOffPeriod),
+    workoutsOnPeriod,
+    workoutsOffPeriod,
+    avgVolOnPeriod: avgVol(workoutsOnPeriod),
+    avgVolOffPeriod: avgVol(workoutsOffPeriod),
+  };
+}
+
 export interface MonthlyCalendarCell {
   day: number;
   iso: string;
   workouts: Workout[];
   runs: Run[];
   hasRace: boolean;
+  isPeriod: boolean;
+  periodDay?: number;
   weightKg?: number;
   isToday: boolean;
   isFuture: boolean;
@@ -281,12 +417,14 @@ export function buildMonthlyCalendar(
   ym: string,
   workouts: Workout[],
   runs: Run[],
-  weights: WeightEntry[]
+  weights: WeightEntry[],
+  periods: PeriodEntry[] = []
 ): {
   cells: (MonthlyCalendarCell | null)[];
   monthGymCount: number;
   monthRunCount: number;
   monthKm: number;
+  monthPeriodDays: number;
 } {
   const [year, month] = ym.split('-').map(Number);
   const firstDay = new Date(year, month - 1, 1);
@@ -319,11 +457,14 @@ export function buildMonthlyCalendar(
   let monthGymCount = 0;
   let monthRunCount = 0;
   let monthKm = 0;
+  let monthPeriodDays = 0;
 
   for (let day = 1; day <= daysInMonth; day++) {
     const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     const ws = workoutsByDate.get(iso) || [];
     const rs = runsByDate.get(iso) || [];
+    const pInfo = getPeriodDayInfo(iso, periods, today);
+    if (pInfo.isPeriod) monthPeriodDays += 1;
     monthGymCount += ws.length;
     monthRunCount += rs.length;
     monthKm += rs.reduce((s, r) => s + r.distanceKm, 0);
@@ -333,6 +474,8 @@ export function buildMonthlyCalendar(
       workouts: ws,
       runs: rs,
       hasRace: rs.some((r) => r.isRace),
+      isPeriod: pInfo.isPeriod,
+      periodDay: pInfo.dayNumber,
       weightKg: weightsByDate.get(iso),
       isToday: iso === today,
       isFuture: iso > today,
@@ -344,6 +487,7 @@ export function buildMonthlyCalendar(
     monthGymCount,
     monthRunCount,
     monthKm: Number(monthKm.toFixed(1)),
+    monthPeriodDays,
   };
 }
 

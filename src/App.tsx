@@ -17,12 +17,15 @@ import { GymView } from './components/GymView';
 import {
   BrandFlowerIcon,
   CameraPhotoIcon,
+  DropletBadgeIcon,
   GymNavIcon,
   HomeNavIcon,
+  PeriodNavIcon,
   PlusFabIcon,
   RunningNavIcon,
   WeightNavIcon,
 } from './components/Icons';
+import { PeriodView } from './components/PeriodView';
 import { PhotoRunModal } from './components/PhotoRunModal';
 import { RunningView } from './components/RunningView';
 import { WeightView } from './components/WeightView';
@@ -37,7 +40,15 @@ import {
   signInWithGoogle,
   signOutUser,
 } from './firebase';
-import type { RoutineId, Run, TabId, UserSettings, WeightEntry, Workout } from './types';
+import type {
+  PeriodEntry,
+  RoutineId,
+  Run,
+  TabId,
+  UserSettings,
+  WeightEntry,
+  Workout,
+} from './types';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -52,6 +63,7 @@ export default function App() {
   const [workouts, setWorkouts] = useState<Workout[]>([]);
   const [runs, setRuns] = useState<Run[]>([]);
   const [weights, setWeights] = useState<WeightEntry[]>([]);
+  const [periods, setPeriods] = useState<PeriodEntry[]>([]);
   const [userSettings, setUserSettings] = useState<UserSettings | null>(null);
   const [dataLoaded, setDataLoaded] = useState(false);
   const [importingHistory, setImportingHistory] = useState(false);
@@ -80,6 +92,7 @@ export default function App() {
         setWorkouts([]);
         setRuns([]);
         setWeights([]);
+        setPeriods([]);
         setUserSettings(null);
         setDataLoaded(false);
         return;
@@ -147,6 +160,25 @@ export default function App() {
         }
       );
 
+      const uPeriods = onSnapshot(
+        query(collection(db, 'periods'), where('ownerId', '==', uid)),
+        (snap) => {
+          const items = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<PeriodEntry, 'id'>),
+          }));
+          items.sort((a, b) => b.startDate.localeCompare(a.startDate));
+          setPeriods(items);
+        },
+        (err) => {
+          try {
+            handleFirestoreError(err, OperationType.LIST, 'periods');
+          } catch {
+            // logged
+          }
+        }
+      );
+
       const uSettings = onSnapshot(
         doc(db, 'userSettings', uid),
         (snap) => {
@@ -161,7 +193,7 @@ export default function App() {
         }
       );
 
-      unsubs = [uWorkouts, uRuns, uWeights, uSettings];
+      unsubs = [uWorkouts, uRuns, uWeights, uPeriods, uSettings];
     });
 
     return () => {
@@ -384,6 +416,49 @@ export default function App() {
     }
   };
 
+  const handleSavePeriod = async (
+    data: { startDate: string; endDate?: string; notes?: string },
+    editingId?: string
+  ) => {
+    const current = await requireSignedInUser();
+    const now = new Date().toISOString();
+    const clean = Object.fromEntries(
+      Object.entries({
+        startDate: data.startDate,
+        ...(data.endDate ? { endDate: data.endDate } : {}),
+        ...(data.notes ? { notes: data.notes } : {}),
+        ownerId: current.uid,
+        updatedAt: now,
+      }).filter(([, v]) => v !== undefined)
+    );
+    try {
+      if (editingId) {
+        const existing = periods.find((p) => p.id === editingId);
+        await setDoc(doc(db, 'periods', editingId), {
+          ...clean,
+          createdAt: existing?.createdAt || now,
+        });
+        showToast('success', 'Regla actualizada.');
+      } else {
+        await addDoc(collection(db, 'periods'), { ...clean, createdAt: now });
+        showToast('success', 'Regla guardada y marcada en tu calendario y entrenos.');
+      }
+    } catch (err) {
+      showToast('error', 'Error al guardar la regla.');
+      handleFirestoreError(err, OperationType.WRITE, 'periods');
+    }
+  };
+
+  const handleDeletePeriod = async (id: string) => {
+    if (!user) return;
+    try {
+      await deleteDoc(doc(db, 'periods', id));
+      showToast('success', 'Registro de regla eliminado.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `periods/${id}`);
+    }
+  };
+
   // Before sign-in, show Carol's real read-only history so the screen is immediately rich;
   // once signed in, show her live cloud data.
   const previewWorkouts = useMemo<Workout[]>(
@@ -398,6 +473,7 @@ export default function App() {
   const displayedWorkouts = user ? workouts : previewWorkouts;
   const displayedRuns = user ? runs : previewRuns;
   const displayedWeights = user ? weights : [];
+  const displayedPeriods = user ? periods : [];
 
   const showSeedPrompt =
     user && dataLoaded && runs.length === 0 && workouts.length === 0 && !userSettings?.historySeeded;
@@ -508,6 +584,7 @@ export default function App() {
             workouts={displayedWorkouts}
             runs={displayedRuns}
             weights={displayedWeights}
+            periods={displayedPeriods}
             onStartRoutine={(id) => {
               setStartRoutineSignal(id);
               setActiveTab('gym');
@@ -521,6 +598,7 @@ export default function App() {
         {activeTab === 'gym' && (
           <GymView
             workouts={displayedWorkouts}
+            periods={displayedPeriods}
             onSaveWorkout={handleSaveWorkout}
             onDeleteWorkout={handleDeleteWorkout}
             startRoutineSignal={startRoutineSignal}
@@ -531,8 +609,10 @@ export default function App() {
         {activeTab === 'running' && (
           <RunningView
             runs={displayedRuns}
+            periods={displayedPeriods}
             onToggleRace={handleToggleRace}
             onDeleteRun={handleDeleteRun}
+            onOpenPhotoModal={() => setPhotoModalOpen(true)}
           />
         )}
 
@@ -543,67 +623,87 @@ export default function App() {
             onDeleteWeight={handleDeleteWeight}
           />
         )}
+
+        {activeTab === 'period' && (
+          <PeriodView
+            periods={displayedPeriods}
+            workouts={displayedWorkouts}
+            runs={displayedRuns}
+            onSavePeriod={handleSavePeriod}
+            onDeletePeriod={handleDeletePeriod}
+          />
+        )}
       </main>
 
-      {/* Floating Dark Pill Bottom Nav with central Hot Pink + FAB */}
-      <div className="fixed bottom-4 inset-x-0 z-30 px-4 pointer-events-none safe-pb">
-        <nav className="max-w-md mx-auto bg-[#161618] text-white rounded-full px-3 py-2 shadow-2xl shadow-black/25 pointer-events-auto">
-          <div className="grid grid-cols-5 items-center">
-            <button
-              type="button"
-              onClick={() => setActiveTab('dashboard')}
-              className="flex flex-col items-center justify-center py-1 rounded-full transition"
-              style={{ color: activeTab === 'dashboard' ? '#D9FB5F' : 'rgba(255,255,255,0.62)' }}
-            >
-              <HomeNavIcon active={activeTab === 'dashboard'} />
-              <span className="text-[11px] font-extrabold mt-0.5 leading-none">Inicio</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('gym')}
-              className="flex flex-col items-center justify-center py-1 rounded-full transition"
-              style={{ color: activeTab === 'gym' ? '#D9FB5F' : 'rgba(255,255,255,0.62)' }}
-            >
-              <GymNavIcon active={activeTab === 'gym'} />
-              <span className="text-[11px] font-extrabold mt-0.5 leading-none">Gym</span>
-            </button>
-
-            <div className="flex justify-center">
+      {/* Floating 5-Tab Dark Pill Bottom Nav + Hot Pink + FAB */}
+      <div className="fixed bottom-4 inset-x-0 z-30 px-3 pointer-events-none safe-pb">
+        <div className="max-w-md mx-auto flex items-center gap-2.5 pointer-events-auto">
+          <nav className="flex-1 bg-[#161618] text-white rounded-full px-2 py-2 shadow-2xl shadow-black/25">
+            <div className="grid grid-cols-5 items-center">
               <button
                 type="button"
-                onClick={() => setQuickModalOpen(true)}
-                className="fab-plus"
-                aria-label="Añadir entreno o foto"
+                onClick={() => setActiveTab('dashboard')}
+                className="flex flex-col items-center justify-center py-1 rounded-full transition"
+                style={{ color: activeTab === 'dashboard' ? '#D9FB5F' : 'rgba(255,255,255,0.62)' }}
               >
-                <PlusFabIcon />
+                <HomeNavIcon active={activeTab === 'dashboard'} className="h-5 w-5" />
+                <span className="text-[10px] font-extrabold mt-0.5 leading-none">Inicio</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('gym')}
+                className="flex flex-col items-center justify-center py-1 rounded-full transition"
+                style={{ color: activeTab === 'gym' ? '#D9FB5F' : 'rgba(255,255,255,0.62)' }}
+              >
+                <GymNavIcon active={activeTab === 'gym'} className="h-5 w-5" />
+                <span className="text-[10px] font-extrabold mt-0.5 leading-none">Gym</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('running')}
+                className="flex flex-col items-center justify-center py-1 rounded-full transition"
+                style={{ color: activeTab === 'running' ? '#FE8616' : 'rgba(255,255,255,0.62)' }}
+              >
+                <RunningNavIcon active={activeTab === 'running'} className="h-5 w-5" />
+                <span className="text-[10px] font-extrabold mt-0.5 leading-none">Running</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('weight')}
+                className="flex flex-col items-center justify-center py-1 rounded-full transition"
+                style={{ color: activeTab === 'weight' ? '#FF66A9' : 'rgba(255,255,255,0.62)' }}
+              >
+                <WeightNavIcon active={activeTab === 'weight'} className="h-5 w-5" />
+                <span className="text-[10px] font-extrabold mt-0.5 leading-none">Peso</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('period')}
+                className="flex flex-col items-center justify-center py-1 rounded-full transition"
+                style={{ color: activeTab === 'period' ? '#FF3B6B' : 'rgba(255,255,255,0.62)' }}
+              >
+                <PeriodNavIcon active={activeTab === 'period'} className="h-5 w-5" />
+                <span className="text-[10px] font-extrabold mt-0.5 leading-none">Regla</span>
               </button>
             </div>
+          </nav>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('running')}
-              className="flex flex-col items-center justify-center py-1 rounded-full transition"
-              style={{ color: activeTab === 'running' ? '#FE8616' : 'rgba(255,255,255,0.62)' }}
-            >
-              <RunningNavIcon active={activeTab === 'running'} />
-              <span className="text-[11px] font-extrabold mt-0.5 leading-none">Running</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('weight')}
-              className="flex flex-col items-center justify-center py-1 rounded-full transition"
-              style={{ color: activeTab === 'weight' ? '#FF66A9' : 'rgba(255,255,255,0.62)' }}
-            >
-              <WeightNavIcon active={activeTab === 'weight'} />
-              <span className="text-[11px] font-extrabold mt-0.5 leading-none">Peso</span>
-            </button>
-          </div>
-        </nav>
+          <button
+            type="button"
+            onClick={() => setQuickModalOpen(true)}
+            className="fab-plus"
+            aria-label="Añadir entreno o foto"
+          >
+            <PlusFabIcon />
+          </button>
+        </div>
       </div>
 
-      {/* Quick Action Sheet opened by central + button */}
+      {/* Quick Action Sheet opened by + button */}
       {quickModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-[30px] bg-[#FAF7F2] border border-[#161618]/10 p-5 space-y-3 shadow-2xl">
@@ -678,16 +778,28 @@ export default function App() {
               </span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setQuickModalOpen(false);
-                setActiveTab('weight');
-              }}
-              className="w-full rounded-full bg-[#FF66A9] text-white py-3 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 active:scale-[0.97] transition"
-            >
-              <WeightNavIcon className="h-4 w-4 text-white" /> Registrar peso
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickModalOpen(false);
+                  setActiveTab('weight');
+                }}
+                className="rounded-full bg-[#FF66A9] text-white py-3 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 active:scale-[0.97] transition"
+              >
+                <WeightNavIcon className="h-4 w-4 text-white" /> Peso
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickModalOpen(false);
+                  setActiveTab('period');
+                }}
+                className="rounded-full bg-[#E11D48] text-white py-3 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 active:scale-[0.97] transition"
+              >
+                <DropletBadgeIcon size={14} color="#FFFFFF" /> Regla
+              </button>
+            </div>
           </div>
         </div>
       )}

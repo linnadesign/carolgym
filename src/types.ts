@@ -93,6 +93,16 @@ export interface WeightEntry {
   createdAt: string;
 }
 
+export interface PeriodEntry {
+  id: string;
+  ownerId: string;
+  startDate: string; // YYYY-MM-DD
+  endDate?: string; // YYYY-MM-DD (optional while active)
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface UserSettings {
   ownerId: string;
   geminiApiKey?: string;
@@ -100,4 +110,4 @@ export interface UserSettings {
   updatedAt: string;
 }
 
-export type TabId = 'dashboard' | 'gym' | 'running' | 'weight';
+export type TabId = 'dashboard' | 'gym' | 'running' | 'weight' | 'period';

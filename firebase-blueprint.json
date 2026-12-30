@@ -55,9 +55,23 @@
       },
       "required": ["ownerId", "date", "weightKg", "createdAt"]
     },
+    "PeriodEntry": {
+      "title": "PeriodEntry",
+      "description": "A menstrual period entry with start date, optional end date, and optional notes.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "startDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 10 },
+        "endDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 10 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "startDate", "createdAt", "updatedAt"]
+    },
     "UserSettings": {
       "title": "UserSettings",
-      "description": "Private per-user preferences including optional free Gemini API key for screenshot scanning.",
+      "description": "Private per-user preferences including history seed flag.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128 },
@@ -80,6 +94,10 @@
     "/weights/{weightId}": {
       "schema": "WeightEntry",
       "description": "Body weight entries owned by individual users"
+    },
+    "/periods/{periodId}": {
+      "schema": "PeriodEntry",
+      "description": "Menstrual cycle period entries owned by individual users"
     },
     "/userSettings/{userId}": {
       "schema": "UserSettings",
