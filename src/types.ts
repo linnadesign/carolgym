@@ -100,4 +100,4 @@ export interface UserSettings {
   updatedAt: string;
 }
 
-export type TabId = 'dashboard' | 'gym' | 'running' | 'weight' | 'settings';
+export type TabId = 'dashboard' | 'gym' | 'running' | 'weight';

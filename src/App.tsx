@@ -11,7 +11,7 @@ import {
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { AlertCircle, ExternalLink, LogIn, X } from 'lucide-react';
+import { AlertCircle, ExternalLink, LogIn, LogOut, X } from 'lucide-react';
 import { DashboardView } from './components/DashboardView';
 import { GymView } from './components/GymView';
 import {
@@ -21,12 +21,10 @@ import {
   HomeNavIcon,
   PlusFabIcon,
   RunningNavIcon,
-  SettingsSlidersIcon,
   WeightNavIcon,
 } from './components/Icons';
 import { PhotoRunModal } from './components/PhotoRunModal';
 import { RunningView } from './components/RunningView';
-import { SettingsView } from './components/SettingsView';
 import { WeightView } from './components/WeightView';
 import { INITIAL_RUNS, INITIAL_WORKOUTS } from './data/initialHistory';
 import {
@@ -386,22 +384,6 @@ export default function App() {
     }
   };
 
-  const handleExportBackup = () => {
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      workouts,
-      runs,
-      weights,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `carolgym-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   // Before sign-in, show Carol's real read-only history so the screen is immediately rich;
   // once signed in, show her live cloud data.
   const previewWorkouts = useMemo<Workout[]>(
@@ -453,14 +435,16 @@ export default function App() {
                 <LogIn className="h-3.5 w-3.5" /> Entrar
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setActiveTab('settings')}
-              className="h-10 w-10 rounded-full bg-white border border-[#161618]/10 flex items-center justify-center shadow-sm active:scale-95 transition"
-              aria-label="Ajustes"
-            >
-              <SettingsSlidersIcon className="h-5 w-5" />
-            </button>
+            {user && (
+              <button
+                type="button"
+                onClick={signOutUser}
+                className="rounded-full bg-white border border-[#161618]/10 px-3 py-2 text-xs font-extrabold text-[#161618] inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition"
+                aria-label="Cerrar sesión"
+              >
+                <LogOut className="h-3.5 w-3.5" /> Salir
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -557,22 +541,6 @@ export default function App() {
             weights={displayedWeights}
             onAddWeight={handleAddWeight}
             onDeleteWeight={handleDeleteWeight}
-          />
-        )}
-
-        {activeTab === 'settings' && (
-          <SettingsView
-            user={user}
-            authFallbackVisible={authFallbackVisible}
-            onSignIn={async () => {
-              await handleGoogleSignIn();
-            }}
-            onSignOut={signOutUser}
-            userSettings={userSettings}
-            onSaveSettings={handleSaveSettings}
-            onImportInitialHistory={handleImportInitialHistory}
-            importingHistory={importingHistory}
-            onExportBackup={handleExportBackup}
           />
         )}
       </main>

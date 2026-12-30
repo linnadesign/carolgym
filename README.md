@@ -14,7 +14,6 @@ Web app móvil (PWA instalable en iOS y Android) pensada para llevar tus **2 rut
   - Motor de **doble progresión** que te indica automáticamente cuándo subir peso (o segundos en plancha), temporizador de descanso integrado y **gráfica de evolución de cargas por ejercicio** filtrable por **mes** o **año** con 1RM estimado.
 - **Running desde captura (`+`):**
   - Pulsa el botón rosa **`+`** para subir la captura de **Mi Fitness** (o registrar manualmente): la app lee fecha, distancia, tiempo, ritmo, frecuencia cardíaca y si fue al aire libre o cinta directamente desde tu dispositivo.
-  - Opcionalmente puedes añadir una clave gratuita de Google AI Studio en **Ajustes** para lectura todavía más precisa.
   - Destaca tus **carreras oficiales** y muestra la **evolución de km y ritmo** filtrable por **mes** o **año**.
 - **Peso corporal:**
   - Registro rápido de peso, media móvil de 7 días y evolución histórica.
