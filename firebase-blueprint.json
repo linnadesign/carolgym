@@ -1,0 +1,109 @@
+{
+  "entities": {
+    "Workout": {
+      "title": "Workout",
+      "description": "A strength training session logged by a user with exercises, sets, reps, and weight.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 100 },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 10 },
+        "durationMin": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "exercises": { "type": "array" },
+        "totalVolumeKg": { "type": "number" },
+        "totalSets": { "type": "number" },
+        "muscleGroups": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "title", "date", "exercises", "totalVolumeKg", "totalSets", "muscleGroups", "createdAt", "updatedAt"]
+    },
+    "Run": {
+      "title": "Run",
+      "description": "A running activity imported from Strava, file upload, or logged manually.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 140 },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 10 },
+        "distanceKm": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "paceSecPerKm": { "type": "number" },
+        "elevationGainM": { "type": "number" },
+        "avgHeartRate": { "type": "number" },
+        "maxHeartRate": { "type": "number" },
+        "source": { "type": "string", "maxLength": 20 },
+        "stravaId": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "title", "date", "distanceKm", "durationSec", "paceSecPerKm", "source", "createdAt"]
+    },
+    "WeightEntry": {
+      "title": "WeightEntry",
+      "description": "A body weight measurement logged by the user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 10 },
+        "weightKg": { "type": "number" },
+        "bodyFatPct": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "date", "weightKg", "createdAt"]
+    },
+    "CustomExercise": {
+      "title": "CustomExercise",
+      "description": "A user-defined gym exercise with assigned muscle group.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 80 },
+        "muscleGroup": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "name", "muscleGroup", "createdAt"]
+    },
+    "StravaConfig": {
+      "title": "StravaConfig",
+      "description": "Private per-user Strava API connection settings and tokens.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 40 },
+        "clientSecret": { "type": "string", "maxLength": 120 },
+        "accessToken": { "type": "string", "maxLength": 250 },
+        "refreshToken": { "type": "string", "maxLength": 250 },
+        "expiresAt": { "type": "number" },
+        "athleteName": { "type": "string", "maxLength": 120 },
+        "lastSyncedAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/workouts/{workoutId}": {
+      "schema": "Workout",
+      "description": "Strength workouts owned by individual users"
+    },
+    "/runs/{runId}": {
+      "schema": "Run",
+      "description": "Running activities synced from Strava or added manually"
+    },
+    "/weights/{weightId}": {
+      "schema": "WeightEntry",
+      "description": "Body weight measurements owned by individual users"
+    },
+    "/customExercises/{exerciseId}": {
+      "schema": "CustomExercise",
+      "description": "Custom gym exercises created by individual users"
+    },
+    "/stravaConfigs/{userId}": {
+      "schema": "StravaConfig",
+      "description": "Private per-user Strava OAuth configuration keyed by user UID"
+    }
+  }
+}
