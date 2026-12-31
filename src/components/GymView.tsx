@@ -147,7 +147,7 @@ export const GymView: React.FC<GymViewProps> = ({
   const addSet = (exIdx: number) => {
     setExercises((prev) =>
       prev.map((ex, i) => {
-        if (i !== exIdx || ex.sets.length >= 10) return ex;
+        if (i !== exIdx || ex.sets.length >= 8) return ex;
         const last = ex.sets[ex.sets.length - 1] || { weightKg: 0, reps: 8 };
         return {
           ...ex,

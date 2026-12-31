@@ -463,9 +463,7 @@ export default function App() {
     Boolean(user) &&
     user?.email?.toLowerCase() === 'carolinamartcar@gmail.com' &&
     dataLoaded &&
-    runs.length === 0 &&
-    workouts.length === 0 &&
-    !userSettings?.historySeeded;
+    (runs.length === 0 || workouts.length === 0);
 
   // Loading state while verifying session (prevents flash of content)
   if (!authReady) {
@@ -608,7 +606,9 @@ export default function App() {
         {showSeedPrompt && (
           <div className="rounded-[22px] bg-[#D9FB5F] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-bold text-[#161618]">
-              ¿Cargamos tu historial real (35 carreras + 11 sesiones de gym)?
+              {runs.length > 0 && workouts.length === 0
+                ? 'Faltan por cargar tus 11 sesiones de Gym y los pesos iniciales de Rutina 1.'
+                : '¿Cargamos tu historial real (35 carreras + 11 sesiones de gym)?'}
             </span>
             <button
               type="button"
@@ -616,7 +616,11 @@ export default function App() {
               disabled={importingHistory}
               className="rounded-full bg-[#161618] text-[#D9FB5F] px-3.5 py-1.5 font-extrabold disabled:opacity-50"
             >
-              {importingHistory ? 'Cargando...' : 'Cargar historial'}
+              {importingHistory
+                ? 'Cargando...'
+                : runs.length > 0 && workouts.length === 0
+                  ? 'Cargar rutinas de Gym'
+                  : 'Cargar historial'}
             </button>
           </div>
         )}

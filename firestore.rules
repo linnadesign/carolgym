@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // Assumed Data Model:
-// - Collection workouts/{workoutId}: ownerId: string (required, immutable, <=128), routineId: string (optional, rutina1|rutina2), title: string (required, 1..100), date: string (required, YYYY-MM-DD), durationMin: number (optional, 1..600), notes: string (optional, <=500), exercises: list (required, 0..10, each with 1..10 validated sets), totalVolumeKg: number (required, 0..500000), totalSets: number (required, 0..300), muscleGroups: list (required, 0..7, only valid groups), createdAt: string (required, immutable, ISO-8601), updatedAt: string (required, ISO-8601)
+// - Collection workouts/{workoutId}: ownerId: string (required, immutable, <=128), routineId: string (optional, rutina1|rutina2), title: string (required, 1..100), date: string (required, YYYY-MM-DD), durationMin: number (optional, 1..600), notes: string (optional, <=500), exercises: list (required, 0..8, each with 1..8 sets), totalVolumeKg: number (required, 0..500000), totalSets: number (required, 0..300), muscleGroups: list (required, 0..7, only valid groups), createdAt: string (required, immutable, ISO-8601), updatedAt: string (required, ISO-8601)
 // - Collection runs/{runId}: ownerId: string (required, immutable, <=128), title: string (required, 1..140), date: string (required, YYYY-MM-DD), distanceKm: number (required, >0..500), durationSec: number (required, >0..86400), paceSecPerKm: number (required, 60..7200), avgHeartRate: number (optional, 30..250), maxHeartRate: number (optional, 30..260), surface: string (required, outdoor|treadmill), isRace: bool (optional), source: string (required, photo|manual|import), notes: string (optional, <=500), createdAt: string (required, immutable, ISO-8601)
 // - Collection weights/{weightId}: ownerId: string (required, immutable, <=128), date: string (required, YYYY-MM-DD), weightKg: number (required, 20..350), bodyFatPct: number (optional, 2..70), notes: string (optional, <=300), createdAt: string (required, immutable, ISO-8601)
 // - Collection periods/{periodId}: ownerId: string (required, immutable, <=128), startDate: string (required, YYYY-MM-DD), endDate: string (optional, YYYY-MM-DD, >= startDate), notes: string (optional, <=300), createdAt: string (required, immutable, ISO-8601), updatedAt: string (required, ISO-8601)
@@ -51,53 +51,26 @@ service cloud.firestore {
       return val in ['Pecho', 'Espalda', 'Piernas', 'Glúteos', 'Hombros', 'Brazos', 'Core'];
     }
 
-    function isValidExerciseSet(s) {
-      return s is map
-        && s.keys().hasAll(['weightKg', 'reps'])
-        && s.keys().hasOnly(['weightKg', 'reps', 'done'])
-        && s.weightKg is number && s.weightKg >= 0 && s.weightKg <= 1000
-        && s.reps is number && s.reps >= 1 && s.reps <= 500
-        && (!('done' in s) || s.done is bool);
-    }
-
-    function areValidSets(sets) {
-      return sets is list
-        && sets.size() >= 1
-        && sets.size() <= 10
-        && (sets.size() < 1 || isValidExerciseSet(sets[0]))
-        && (sets.size() < 2 || isValidExerciseSet(sets[1]))
-        && (sets.size() < 3 || isValidExerciseSet(sets[2]))
-        && (sets.size() < 4 || isValidExerciseSet(sets[3]))
-        && (sets.size() < 5 || isValidExerciseSet(sets[4]))
-        && (sets.size() < 6 || isValidExerciseSet(sets[5]))
-        && (sets.size() < 7 || isValidExerciseSet(sets[6]))
-        && (sets.size() < 8 || isValidExerciseSet(sets[7]))
-        && (sets.size() < 9 || isValidExerciseSet(sets[8]))
-        && (sets.size() < 10 || isValidExerciseSet(sets[9]));
-    }
-
     function isValidExerciseEntry(ex) {
       return ex is map
         && ex.keys().hasAll(['name', 'muscleGroup', 'sets'])
         && ex.keys().hasOnly(['name', 'muscleGroup', 'sets'])
         && ex.name is string && ex.name.size() > 0 && ex.name.size() <= 80
         && isValidMuscleGroup(ex.muscleGroup)
-        && areValidSets(ex.sets);
+        && ex.sets is list && ex.sets.size() >= 1 && ex.sets.size() <= 8;
     }
 
-    function areValidExercises(list) {
-      return list is list
-        && list.size() <= 10
-        && (list.size() < 1 || isValidExerciseEntry(list[0]))
-        && (list.size() < 2 || isValidExerciseEntry(list[1]))
-        && (list.size() < 3 || isValidExerciseEntry(list[2]))
-        && (list.size() < 4 || isValidExerciseEntry(list[3]))
-        && (list.size() < 5 || isValidExerciseEntry(list[4]))
-        && (list.size() < 6 || isValidExerciseEntry(list[5]))
-        && (list.size() < 7 || isValidExerciseEntry(list[6]))
-        && (list.size() < 8 || isValidExerciseEntry(list[7]))
-        && (list.size() < 9 || isValidExerciseEntry(list[8]))
-        && (list.size() < 10 || isValidExerciseEntry(list[9]));
+    function areValidExercises(exercises) {
+      return exercises is list
+        && exercises.size() <= 8
+        && (exercises.size() < 1 || isValidExerciseEntry(exercises[0]))
+        && (exercises.size() < 2 || isValidExerciseEntry(exercises[1]))
+        && (exercises.size() < 3 || isValidExerciseEntry(exercises[2]))
+        && (exercises.size() < 4 || isValidExerciseEntry(exercises[3]))
+        && (exercises.size() < 5 || isValidExerciseEntry(exercises[4]))
+        && (exercises.size() < 6 || isValidExerciseEntry(exercises[5]))
+        && (exercises.size() < 7 || isValidExerciseEntry(exercises[6]))
+        && (exercises.size() < 8 || isValidExerciseEntry(exercises[7]));
     }
 
     function isValidWorkout(data) {
