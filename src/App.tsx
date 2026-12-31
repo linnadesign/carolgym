@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   addDoc,
@@ -459,24 +459,113 @@ export default function App() {
     }
   };
 
-  // Before sign-in, show Carol's real read-only history so the screen is immediately rich;
-  // once signed in, show her live cloud data.
-  const previewWorkouts = useMemo<Workout[]>(
-    () => INITIAL_WORKOUTS.map((w, i) => ({ ...w, id: `preview-w-${i}`, ownerId: 'preview' })),
-    []
-  );
-  const previewRuns = useMemo<Run[]>(
-    () => INITIAL_RUNS.map((r, i) => ({ ...r, id: `preview-r-${i}`, ownerId: 'preview' })),
-    []
-  );
-
-  const displayedWorkouts = user ? workouts : previewWorkouts;
-  const displayedRuns = user ? runs : previewRuns;
-  const displayedWeights = user ? weights : [];
-  const displayedPeriods = user ? periods : [];
-
   const showSeedPrompt =
-    user && dataLoaded && runs.length === 0 && workouts.length === 0 && !userSettings?.historySeeded;
+    Boolean(user) &&
+    user?.email?.toLowerCase() === 'carolinamartcar@gmail.com' &&
+    dataLoaded &&
+    runs.length === 0 &&
+    workouts.length === 0 &&
+    !userSettings?.historySeeded;
+
+  // Loading state while verifying session (prevents flash of content)
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#FAF7F2] text-[#161618] flex flex-col items-center justify-center p-6">
+        <div className="h-14 w-14 rounded-2xl bg-[#161618] flex items-center justify-center shadow-lg animate-pulse">
+          <BrandFlowerIcon className="h-8 w-8" />
+        </div>
+        <p className="mt-4 text-xs font-extrabold text-[#6B6A6E]">Cargando tu espacio...</p>
+      </div>
+    );
+  }
+
+  // Mandatory Login Gate: nobody can see the app without signing in first
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-[#FAF7F2] text-[#161618] flex flex-col items-center justify-center p-5 safe-pt safe-pb">
+        <div className="w-full max-w-sm bento-card p-6 sm:p-7 relative overflow-hidden space-y-6">
+          <svg
+            viewBox="0 0 80 80"
+            className="h-28 w-28 absolute -right-7 -top-7 opacity-20 pointer-events-none"
+            fill="#FF66A9"
+          >
+            <circle cx="40" cy="18" r="14" />
+            <circle cx="60" cy="33" r="14" />
+            <circle cx="52" cy="56" r="14" />
+            <circle cx="28" cy="56" r="14" />
+            <circle cx="20" cy="33" r="14" />
+          </svg>
+
+          <div className="relative space-y-3 text-center">
+            <div className="mx-auto h-16 w-16 rounded-[22px] bg-[#161618] flex items-center justify-center shadow-md">
+              <BrandFlowerIcon className="h-9 w-9" />
+            </div>
+            <div>
+              <h1 className="text-2xl font-black tracking-tight text-[#161618]">CarolGym</h1>
+              <p className="text-xs font-semibold text-[#6B6A6E] mt-1">
+                Tu espacio privado de entrenos, running, peso y ciclo
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+              <span className="rounded-full bg-[#D9FB5F] text-[#161618] px-3 py-1 text-[11px] font-extrabold">
+                Gym
+              </span>
+              <span className="rounded-full bg-[#FE8616] text-white px-3 py-1 text-[11px] font-extrabold">
+                Running
+              </span>
+              <span className="rounded-full bg-[#FF66A9] text-white px-3 py-1 text-[11px] font-extrabold">
+                Peso
+              </span>
+              <span className="rounded-full bg-[#FFE4EC] text-[#BE123C] px-3 py-1 text-[11px] font-extrabold">
+                Regla
+              </span>
+            </div>
+          </div>
+
+          {banner && (
+            <div
+              role="alert"
+              className="rounded-2xl bg-[#FFE5CC] text-[#9A3A00] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-bold"
+            >
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{banner.text}</span>
+              </div>
+              <button type="button" onClick={() => setBanner(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              className="w-full rounded-full bg-[#161618] text-[#D9FB5F] py-3.5 px-5 text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg shadow-black/15 active:scale-[0.98] transition"
+            >
+              <LogIn className="h-4 w-4" /> Iniciar sesión con Google
+            </button>
+
+            {authFallbackVisible && (
+              <a
+                href={getStandaloneUrl().toString()}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full rounded-full bg-[#FAF7F2] border border-[#7B46F8]/30 py-2.5 px-4 text-xs font-extrabold text-[#7B46F8] flex items-center justify-center gap-1.5"
+              >
+                Abrir en el navegador para iniciar sesión <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+          </div>
+
+          <p className="text-center text-[11px] font-semibold text-[#6B6A6E]">
+            Acceso privado · Inicia sesión para ver y guardar tus datos.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#FAF7F2] text-[#161618] flex flex-col">
@@ -496,31 +585,20 @@ export default function App() {
                 CarolGym
               </h1>
               <p className="text-xs text-[#6B6A6E] font-medium mt-0.5">
-                {user ? `Hola ${user.displayName?.split(' ')[0] || 'Carol'}` : 'Tus rutinas y running'}
+                Hola {user.displayName?.split(' ')[0] || 'Carol'}
               </p>
             </div>
           </button>
 
           <div className="flex items-center gap-2">
-            {!user && authReady && (
-              <button
-                type="button"
-                onClick={handleGoogleSignIn}
-                className="rounded-full bg-[#161618] text-[#D9FB5F] px-3.5 py-2 text-xs font-extrabold inline-flex items-center gap-1.5 active:scale-95 transition"
-              >
-                <LogIn className="h-3.5 w-3.5" /> Entrar
-              </button>
-            )}
-            {user && (
-              <button
-                type="button"
-                onClick={signOutUser}
-                className="rounded-full bg-white border border-[#161618]/10 px-3 py-2 text-xs font-extrabold text-[#161618] inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition"
-                aria-label="Cerrar sesión"
-              >
-                <LogOut className="h-3.5 w-3.5" /> Salir
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={signOutUser}
+              className="rounded-full bg-white border border-[#161618]/10 px-3 py-2 text-xs font-extrabold text-[#161618] inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition"
+              aria-label="Cerrar sesión"
+            >
+              <LogOut className="h-3.5 w-3.5" /> Salir
+            </button>
           </div>
         </div>
       </header>
@@ -540,20 +618,6 @@ export default function App() {
             >
               {importingHistory ? 'Cargando...' : 'Cargar historial'}
             </button>
-          </div>
-        )}
-
-        {authFallbackVisible && !user && (
-          <div className="rounded-2xl bg-white border border-[#7B46F8]/30 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-            <span>Si se bloqueó la ventana de Google, ábrela en el navegador:</span>
-            <a
-              href={getStandaloneUrl().toString()}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="shrink-0 inline-flex items-center gap-1 font-extrabold text-[#7B46F8] underline"
-            >
-              Abrir <ExternalLink className="h-3 w-3" />
-            </a>
           </div>
         )}
 
@@ -581,10 +645,10 @@ export default function App() {
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 pt-3 pb-28">
         {activeTab === 'dashboard' && (
           <DashboardView
-            workouts={displayedWorkouts}
-            runs={displayedRuns}
-            weights={displayedWeights}
-            periods={displayedPeriods}
+            workouts={workouts}
+            runs={runs}
+            weights={weights}
+            periods={periods}
             onStartRoutine={(id) => {
               setStartRoutineSignal(id);
               setActiveTab('gym');
@@ -597,8 +661,8 @@ export default function App() {
 
         {activeTab === 'gym' && (
           <GymView
-            workouts={displayedWorkouts}
-            periods={displayedPeriods}
+            workouts={workouts}
+            periods={periods}
             onSaveWorkout={handleSaveWorkout}
             onDeleteWorkout={handleDeleteWorkout}
             startRoutineSignal={startRoutineSignal}
@@ -608,8 +672,8 @@ export default function App() {
 
         {activeTab === 'running' && (
           <RunningView
-            runs={displayedRuns}
-            periods={displayedPeriods}
+            runs={runs}
+            periods={periods}
             onToggleRace={handleToggleRace}
             onDeleteRun={handleDeleteRun}
             onOpenPhotoModal={() => setPhotoModalOpen(true)}
@@ -618,7 +682,7 @@ export default function App() {
 
         {activeTab === 'weight' && (
           <WeightView
-            weights={displayedWeights}
+            weights={weights}
             onAddWeight={handleAddWeight}
             onDeleteWeight={handleDeleteWeight}
           />
@@ -626,9 +690,9 @@ export default function App() {
 
         {activeTab === 'period' && (
           <PeriodView
-            periods={displayedPeriods}
-            workouts={displayedWorkouts}
-            runs={displayedRuns}
+            periods={periods}
+            workouts={workouts}
+            runs={runs}
             onSavePeriod={handleSavePeriod}
             onDeletePeriod={handleDeletePeriod}
           />
