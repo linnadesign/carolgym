@@ -121,16 +121,17 @@ async function callGeminiModel(
   base64: string,
   mimeType: string
 ): Promise<Response> {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-    apiKey.trim()
-  )}`;
+  const cleanModel = model.replace(/^models\//, '');
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    cleanModel
+  )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
   return fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [
         {
-          parts: [{ text: prompt }, { inline_data: { mime_type: mimeType, data: base64 } }],
+          parts: [{ text: prompt }, { inlineData: { mimeType, data: base64 } }],
         },
       ],
       generationConfig: {
@@ -139,6 +140,46 @@ async function callGeminiModel(
       },
     }),
   });
+}
+
+async function discoverAvailableGeminiModels(apiKey: string): Promise<string[]> {
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey.trim())}`
+    );
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    };
+    const candidates = (json.models || [])
+      .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+      .map((m) => (m.name || '').replace(/^models\//, ''))
+      .filter(
+        (name) =>
+          name.startsWith('gemini-') &&
+          !name.includes('embedding') &&
+          !name.includes('tts') &&
+          !name.includes('image') &&
+          !name.includes('live') &&
+          !name.includes('audio')
+      );
+
+    // Prefer fast/free flash-lite and flash models first
+    candidates.sort((a, b) => {
+      const score = (n: string) =>
+        n.includes('flash-lite')
+          ? 0
+          : n.includes('flash')
+            ? 1
+            : n.includes('hydrogen') || n.includes('helium')
+              ? 2
+              : 3;
+      return score(a) - score(b);
+    });
+    return candidates.slice(0, 4);
+  } catch {
+    return [];
+  }
 }
 
 async function parseWithGemini(file: File, apiKey: string): Promise<ParsedRunDraft> {
@@ -163,33 +204,58 @@ Reglas estrictas:
 - Lee la fecha exacta de la captura (ej. "2026/12/29", "29/12/2026", "29 dic"). Si no aparece año, usa el año más reciente coherente con hoy (${today}). Si no se ve ninguna fecha, usa "${today}".
 - Lee la frecuencia cardíaca media (LPM/ppm/bpm) en avgHeartRate y la máxima en maxHeartRate; si no aparecen, pon null.`;
 
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  const preferredModels = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.8-flash',
+    'gemini-3.6-flash',
+    'gemini-3.1-flash-lite',
+    'gemini-flash-latest',
+    'gemini-4-hydrogen',
+  ];
+
   let lastStatus = 0;
   let lastErrMsg = '';
   let data: unknown = null;
+  const tried = new Set<string>();
 
-  for (const model of models) {
-    const res = await callGeminiModel(model, apiKey, prompt, base64, mimeType);
-    if (res.ok) {
-      data = await res.json();
-      break;
+  const tryModels = async (list: string[]) => {
+    for (const model of list) {
+      if (tried.has(model)) continue;
+      tried.add(model);
+      const res = await callGeminiModel(model, apiKey, prompt, base64, mimeType);
+      if (res.ok) {
+        data = await res.json();
+        return;
+      }
+      lastStatus = res.status;
+      try {
+        const errJson = await res.json();
+        lastErrMsg = errJson?.error?.message || '';
+      } catch {
+        lastErrMsg = '';
+      }
+      if (res.status === 401 || res.status === 403) {
+        return;
+      }
     }
-    lastStatus = res.status;
-    try {
-      const errJson = await res.json();
-      lastErrMsg = errJson?.error?.message || '';
-    } catch {
-      lastErrMsg = '';
-    }
-    // Don't retry another model on invalid API key (400/401/403)
-    if (res.status === 400 || res.status === 401 || res.status === 403) {
-      break;
+  };
+
+  await tryModels(preferredModels);
+
+  // If preferred IDs weren't found/available, dynamically discover active models for this API key
+  if (!data && lastStatus !== 401 && lastStatus !== 403) {
+    const discovered = await discoverAvailableGeminiModels(apiKey);
+    if (discovered.length > 0) {
+      await tryModels(discovered);
     }
   }
 
   if (!data) {
-    if (lastStatus === 400 || lastStatus === 401 || lastStatus === 403) {
-      throw new Error('INVALID_KEY');
+    if (lastStatus === 401 || lastStatus === 403) {
+      throw new Error(`INVALID_KEY:${lastErrMsg}`);
+    }
+    if (lastStatus === 400 && /api.?key/i.test(lastErrMsg)) {
+      throw new Error(`INVALID_KEY:${lastErrMsg}`);
     }
     if (lastStatus === 429) {
       throw new Error('QUOTA_LIMIT');
@@ -197,11 +263,24 @@ Reglas estrictas:
     throw new Error(`GEMINI_ERR:${lastStatus}:${lastErrMsg}`);
   }
 
-  const text =
-    (data as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> })
-      ?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  const parts =
+    (
+      data as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+        }>;
+      }
+    )?.candidates?.[0]?.content?.parts || [];
+  const text = parts
+    .filter((p) => !p.thought && typeof p.text === 'string')
+    .map((p) => p.text)
+    .join('\n');
+
   const jsonMatch = text.match(/\{[\s\S]*\}/);
-  const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : text);
+  if (!jsonMatch) {
+    throw new Error('PARSE_EMPTY');
+  }
+  const parsed = JSON.parse(jsonMatch[0]);
 
   const surface: RunSurface = parsed.surface === 'treadmill' ? 'treadmill' : 'outdoor';
   const distanceKm = Number(Number(parsed.distanceKm || 0).toFixed(2));
@@ -301,14 +380,15 @@ export async function parseRunningScreenshot(
       return await parseWithGemini(file, geminiApiKey);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
-      if (msg === 'INVALID_KEY') {
+      if (msg.startsWith('INVALID_KEY')) {
         geminiWarning =
-          'La clave de IA Gemini no parece válida. Revísala arriba o vuelve a copiarla desde AI Studio.';
+          'La clave de IA Gemini fue rechazada. Comprueba que está bien copiada desde AI Studio (sin espacios) y vuelve a guardarla.';
       } else if (msg === 'QUOTA_LIMIT') {
         geminiWarning =
-          'Has alcanzado el límite momentáneo de la clave gratuita de IA; se usó OCR local como respaldo.';
+          'Límite momentáneo de la clave gratuita de IA; espera unos segundos o reintenta.';
       } else {
-        geminiWarning = 'No se pudo conectar con IA Gemini en este momento; se usó OCR local.';
+        const shortDetail = msg.replace(/^GEMINI_ERR:/, 'HTTP ').slice(0, 90);
+        geminiWarning = `No se pudo leer con IA Gemini (${shortDetail || 'red/modelo'}); se usó OCR local.`;
       }
     }
   }
