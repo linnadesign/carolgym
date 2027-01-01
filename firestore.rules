@@ -2,7 +2,7 @@ rules_version = '2';
 
 // Assumed Data Model:
 // - Collection workouts/{workoutId}: ownerId: string (required, immutable, <=128), routineId: string (optional, rutina1|rutina2), title: string (required, 1..100), date: string (required, YYYY-MM-DD), durationMin: number (optional, 1..600), notes: string (optional, <=500), exercises: list (required, 0..8, each with 1..8 sets), totalVolumeKg: number (required, 0..500000), totalSets: number (required, 0..300), muscleGroups: list (required, 0..7, only valid groups), createdAt: string (required, immutable, ISO-8601), updatedAt: string (required, ISO-8601)
-// - Collection runs/{runId}: ownerId: string (required, immutable, <=128), title: string (required, 1..140), date: string (required, YYYY-MM-DD), distanceKm: number (required, >0..500), durationSec: number (required, >0..86400), paceSecPerKm: number (required, 60..7200), avgHeartRate: number (optional, 30..250), maxHeartRate: number (optional, 30..260), surface: string (required, outdoor|treadmill), isRace: bool (optional), source: string (required, photo|manual|import), notes: string (optional, <=500), createdAt: string (required, immutable, ISO-8601)
+// - Collection runs/{runId}: ownerId: string (required, immutable, <=128), title: string (required, 1..140), date: string (required, YYYY-MM-DD), distanceKm: number (required, >0..500), durationSec: number (required, >0..86400), paceSecPerKm: number (required, 60..7200), avgHeartRate: number (optional, 30..250), maxHeartRate: number (optional, 30..260), cadenceSpm: number (optional, 60..260), strideLengthCm: number (optional, 30..250), surface: string (required, outdoor|treadmill), isRace: bool (optional), source: string (required, photo|manual|import), notes: string (optional, <=500), createdAt: string (required, immutable, ISO-8601)
 // - Collection weights/{weightId}: ownerId: string (required, immutable, <=128), date: string (required, YYYY-MM-DD), weightKg: number (required, 20..350), bodyFatPct: number (optional, 2..70), notes: string (optional, <=300), createdAt: string (required, immutable, ISO-8601)
 // - Collection periods/{periodId}: ownerId: string (required, immutable, <=128), startDate: string (required, YYYY-MM-DD), endDate: string (optional, YYYY-MM-DD, >= startDate), notes: string (optional, <=300), createdAt: string (required, immutable, ISO-8601), updatedAt: string (required, ISO-8601)
 // - Collection userSettings/{userId}: ownerId: string (required, immutable, ==userId), geminiApiKey: string (optional, <=120), historySeeded: bool (optional), updatedAt: string (required, ISO-8601)
@@ -104,7 +104,8 @@ service cloud.firestore {
         ])
         && hasOnlyAllowedFields(data, [
           'ownerId', 'title', 'date', 'distanceKm', 'durationSec', 'paceSecPerKm',
-          'avgHeartRate', 'maxHeartRate', 'surface', 'isRace', 'source', 'notes', 'createdAt'
+          'avgHeartRate', 'maxHeartRate', 'cadenceSpm', 'strideLengthCm',
+          'surface', 'isRace', 'source', 'notes', 'createdAt'
         ])
         && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
         && data.title is string && data.title.size() > 0 && data.title.size() <= 140
@@ -114,6 +115,8 @@ service cloud.firestore {
         && data.paceSecPerKm is number && data.paceSecPerKm >= 60 && data.paceSecPerKm <= 7200
         && (!('avgHeartRate' in data) || (data.avgHeartRate is number && data.avgHeartRate >= 30 && data.avgHeartRate <= 250))
         && (!('maxHeartRate' in data) || (data.maxHeartRate is number && data.maxHeartRate >= 30 && data.maxHeartRate <= 260))
+        && (!('cadenceSpm' in data) || (data.cadenceSpm is number && data.cadenceSpm >= 60 && data.cadenceSpm <= 260))
+        && (!('strideLengthCm' in data) || (data.strideLengthCm is number && data.strideLengthCm >= 30 && data.strideLengthCm <= 250))
         && data.surface in ['outdoor', 'treadmill']
         && (!('isRace' in data) || data.isRace is bool)
         && data.source in ['photo', 'manual', 'import']

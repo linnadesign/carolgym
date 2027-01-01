@@ -40,6 +40,8 @@ export const PhotoRunModal: React.FC<PhotoRunModalProps> = ({
   const [minutes, setMinutes] = useState('35');
   const [seconds, setSeconds] = useState('00');
   const [avgHeartRate, setAvgHeartRate] = useState('');
+  const [cadenceSpm, setCadenceSpm] = useState('');
+  const [strideLengthCm, setStrideLengthCm] = useState('');
   const [surface, setSurface] = useState<RunSurface>('outdoor');
   const [isRace, setIsRace] = useState(false);
   const [source, setSource] = useState<'photo' | 'manual'>('photo');
@@ -57,6 +59,8 @@ export const PhotoRunModal: React.FC<PhotoRunModalProps> = ({
     setMinutes(String(Math.floor(draft.durationSec / 60)));
     setSeconds(String(draft.durationSec % 60).padStart(2, '0'));
     setAvgHeartRate(draft.avgHeartRate ? String(draft.avgHeartRate) : '');
+    setCadenceSpm(draft.cadenceSpm ? String(draft.cadenceSpm) : '');
+    setStrideLengthCm(draft.strideLengthCm ? String(draft.strideLengthCm) : '');
     setSurface(draft.surface);
     setIsRace(draft.isRace);
     setEngineUsed(draft.engine);
@@ -114,6 +118,9 @@ export const PhotoRunModal: React.FC<PhotoRunModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (distNum <= 0 || durSec <= 0) return;
+    const hrNum = avgHeartRate ? Math.round(Number(avgHeartRate)) : undefined;
+    const cadNum = cadenceSpm ? Math.round(Number(cadenceSpm)) : undefined;
+    const strideNum = strideLengthCm ? Math.round(Number(strideLengthCm)) : undefined;
     setSaving(true);
     try {
       await onSaveRun({
@@ -122,7 +129,9 @@ export const PhotoRunModal: React.FC<PhotoRunModalProps> = ({
         distanceKm: Number(distNum.toFixed(2)),
         durationSec: durSec,
         paceSecPerKm: Math.max(60, Math.min(7200, computedPace)),
-        ...(avgHeartRate ? { avgHeartRate: Math.round(Number(avgHeartRate)) } : {}),
+        ...(hrNum && hrNum >= 30 && hrNum <= 250 ? { avgHeartRate: hrNum } : {}),
+        ...(cadNum && cadNum >= 60 && cadNum <= 260 ? { cadenceSpm: cadNum } : {}),
+        ...(strideNum && strideNum >= 30 && strideNum <= 250 ? { strideLengthCm: strideNum } : {}),
         surface,
         isRace,
         source,
@@ -254,8 +263,8 @@ export const PhotoRunModal: React.FC<PhotoRunModalProps> = ({
               {scanning ? (
                 <p className="font-extrabold text-[#7B46F8]">
                   {hasAiKey
-                    ? 'IA Gemini leyendo km, tiempo, fecha y pulso...'
-                    : 'Extrayendo km, tiempo, fecha y pulso...'}
+                    ? 'IA Gemini leyendo km, tiempo, pulso, cadencia y zancada...'
+                    : 'Extrayendo km, tiempo, pulso, cadencia y zancada...'}
                 </p>
               ) : engineUsed ? (
                 <>
@@ -385,6 +394,37 @@ export const PhotoRunModal: React.FC<PhotoRunModalProps> = ({
               <span className="font-mono text-sm font-black text-[#7B46F8]">
                 {computedPace > 0 ? `${formatPace(computedPace)} /km` : '—'}
               </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-xs font-bold text-[#6B6A6E] mb-1">
+                Cadencia (p/m)
+              </label>
+              <input
+                type="number"
+                min="60"
+                max="260"
+                value={cadenceSpm}
+                onChange={(e) => setCadenceSpm(e.target.value)}
+                placeholder="Ej. 156"
+                className="w-full rounded-2xl bg-white border border-[#161618]/10 px-3 py-2 text-sm font-bold"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#6B6A6E] mb-1">
+                Zancada (cm)
+              </label>
+              <input
+                type="number"
+                min="30"
+                max="250"
+                value={strideLengthCm}
+                onChange={(e) => setStrideLengthCm(e.target.value)}
+                placeholder="Ej. 92"
+                className="w-full rounded-2xl bg-white border border-[#161618]/10 px-3 py-2 text-sm font-bold"
+              />
             </div>
           </div>
 

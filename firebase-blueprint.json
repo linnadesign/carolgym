@@ -33,6 +33,8 @@
         "paceSecPerKm": { "type": "number" },
         "avgHeartRate": { "type": "number" },
         "maxHeartRate": { "type": "number" },
+        "cadenceSpm": { "type": "number" },
+        "strideLengthCm": { "type": "number" },
         "surface": { "type": "string", "maxLength": 20 },
         "isRace": { "type": "boolean" },
         "source": { "type": "string", "maxLength": 20 },

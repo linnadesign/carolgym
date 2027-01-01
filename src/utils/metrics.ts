@@ -584,6 +584,68 @@ export function buildRunningEvolution(
   return out;
 }
 
+export interface CadenceStridePoint {
+  label: string;
+  cadenceSpm: number | null;
+  strideLengthCm: number | null;
+  title: string;
+}
+
+export function buildCadenceStrideEvolution(
+  runs: Run[],
+  mode: 'month' | 'year',
+  month: string,
+  year: string
+): CadenceStridePoint[] {
+  const withMetrics = runs.filter(
+    (r) =>
+      (typeof r.cadenceSpm === 'number' && r.cadenceSpm > 0) ||
+      (typeof r.strideLengthCm === 'number' && r.strideLengthCm > 0)
+  );
+
+  if (mode === 'month') {
+    return withMetrics
+      .filter((r) => r.date.startsWith(month))
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((r) => ({
+        label: formatShortDate(r.date),
+        cadenceSpm: r.cadenceSpm ?? null,
+        strideLengthCm: r.strideLengthCm ?? null,
+        title: r.title,
+      }));
+  }
+
+  const inYear = withMetrics.filter((r) => r.date.startsWith(year));
+  const months = Array.from(new Set(inYear.map((r) => Number(r.date.slice(5, 7))))).sort(
+    (a, b) => a - b
+  );
+  if (!months.length) return [];
+
+  const out: CadenceStridePoint[] = [];
+  for (let m = months[0]; m <= months[months.length - 1]; m++) {
+    const ym = `${year}-${String(m).padStart(2, '0')}`;
+    const mr = inYear.filter((r) => r.date.startsWith(ym));
+    const cads = mr
+      .map((r) => r.cadenceSpm)
+      .filter((v): v is number => typeof v === 'number' && v > 0);
+    const strides = mr
+      .map((r) => r.strideLengthCm)
+      .filter((v): v is number => typeof v === 'number' && v > 0);
+
+    out.push({
+      label: MONTH_NAMES[m - 1],
+      cadenceSpm: cads.length
+        ? Math.round(cads.reduce((a, b) => a + b, 0) / cads.length)
+        : null,
+      strideLengthCm: strides.length
+        ? Math.round(strides.reduce((a, b) => a + b, 0) / strides.length)
+        : null,
+      title: `${MONTH_NAMES_FULL[m - 1]} ${year} (${mr.length} reg.)`,
+    });
+  }
+  return out;
+}
+
 export interface GymEvolutionPoint {
   label: string;
   maxLoad: number;

@@ -76,6 +76,8 @@ export interface Run {
   paceSecPerKm: number;
   avgHeartRate?: number;
   maxHeartRate?: number;
+  cadenceSpm?: number;
+  strideLengthCm?: number;
   surface: RunSurface;
   isRace?: boolean;
   source: RunSource;

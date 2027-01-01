@@ -378,6 +378,32 @@ export default function App() {
     }
   };
 
+  const handleUpdateRunMetrics = async (
+    run: Run,
+    patch: { cadenceSpm?: number; strideLengthCm?: number; avgHeartRate?: number }
+  ) => {
+    if (!user) return;
+    const merged: Record<string, unknown> = { ...run };
+    delete merged.id;
+    if (patch.cadenceSpm !== undefined) merged.cadenceSpm = patch.cadenceSpm;
+    else delete merged.cadenceSpm;
+    if (patch.strideLengthCm !== undefined) merged.strideLengthCm = patch.strideLengthCm;
+    else delete merged.strideLengthCm;
+    if (patch.avgHeartRate !== undefined) merged.avgHeartRate = patch.avgHeartRate;
+    else delete merged.avgHeartRate;
+
+    const clean = Object.fromEntries(
+      Object.entries(merged).filter(([, v]) => v !== undefined)
+    );
+    try {
+      await setDoc(doc(db, 'runs', run.id), clean);
+      showToast('success', 'Cadencia y zancada actualizadas.');
+    } catch (err) {
+      showToast('error', 'No se pudieron actualizar los datos de la carrera.');
+      handleFirestoreError(err, OperationType.UPDATE, `runs/${run.id}`);
+    }
+  };
+
   const handleDeleteRun = async (id: string) => {
     if (!user) return;
     try {
@@ -679,6 +705,7 @@ export default function App() {
             runs={runs}
             periods={periods}
             onToggleRace={handleToggleRace}
+            onUpdateRunMetrics={handleUpdateRunMetrics}
             onDeleteRun={handleDeleteRun}
             onOpenPhotoModal={() => setPhotoModalOpen(true)}
           />

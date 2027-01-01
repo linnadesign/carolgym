@@ -9,6 +9,8 @@ export interface ParsedRunDraft {
   durationSec: number;
   avgHeartRate?: number;
   maxHeartRate?: number;
+  cadenceSpm?: number;
+  strideLengthCm?: number;
   surface: RunSurface;
   isRace: boolean;
   engine: 'gemini' | 'ocr';
@@ -23,11 +25,11 @@ function prepareImageForGemini(file: File): Promise<{ base64: string; mimeType: 
     const url = URL.createObjectURL(file);
     img.onload = () => {
       URL.revokeObjectURL(url);
-      const isLongScreenshot = img.height > img.width * 2.5;
+      const isLongScreenshot = img.height > img.width * 3.5;
       const cropHeight = isLongScreenshot
-        ? Math.min(img.height, Math.round(img.width * 2.6))
+        ? Math.min(img.height, Math.round(img.width * 3.8))
         : img.height;
-      const maxWidth = 960;
+      const maxWidth = 900;
       const scale = img.width > maxWidth ? maxWidth / img.width : 1;
 
       const canvas = document.createElement('canvas');
@@ -42,7 +44,7 @@ function prepareImageForGemini(file: File): Promise<{ base64: string; mimeType: 
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, 0, 0, img.width, cropHeight, 0, 0, canvas.width, canvas.height);
 
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
       const [, base64] = dataUrl.split(',');
       resolve({ base64: base64 || '', mimeType: 'image/jpeg' });
     };
@@ -214,6 +216,8 @@ Hoy es ${today}. Analiza la imagen y devuelve SOLO un JSON válido (sin texto ex
   "durationSec": 2424,
   "avgHeartRate": 144,
   "maxHeartRate": 158,
+  "cadenceSpm": 156,
+  "strideLengthCm": 92,
   "surface": "outdoor" | "treadmill"
 }
 Reglas estrictas:
@@ -221,7 +225,9 @@ Reglas estrictas:
 - Convierte comas decimales europeas a punto (ej. "5,48 km" -> 5.48).
 - Convierte la duración total (ej. "00:36:14" o "36:14") a segundos totales enteros (durationSec = 2174). Si solo aparece ritmo medio y km, calcula durationSec = round(ritmoSegPorKm * distanceKm).
 - Lee la fecha exacta de la captura (ej. "2026/12/29", "29/12/2026", "29 dic"). Si no aparece año, usa el año más reciente coherente con hoy (${today}). Si no se ve ninguna fecha, usa "${today}".
-- Lee la frecuencia cardíaca media (LPM/ppm/bpm) en avgHeartRate y la máxima en maxHeartRate; si no aparecen, pon null.`;
+- Lee la frecuencia cardíaca media (LPM/ppm/bpm) en avgHeartRate y la máxima en maxHeartRate; si no aparecen, pon null.
+- Lee la cadencia media en pasos/min (pasos/min, spm, "Cadencia media", "Cadencia") como número entero en cadenceSpm; si no aparece, pon null.
+- Lee la longitud media de zancada ("Zancada media", "Longitud de zancada", "Zancada") en centímetros enteros en strideLengthCm (si aparece en metros, ej. "0,92 m" o "1,05 m", multiplícalo por 100 para devolver 92 o 105); si no aparece, pon null.`;
 
   const preferredModels = [
     'gemini-3.5-flash-lite',
@@ -313,6 +319,30 @@ Reglas estrictas:
     ? String(parsed.date)
     : today;
 
+  const rawCadence = Number(parsed.cadenceSpm);
+  const cadenceSpm =
+    parsed.cadenceSpm !== null &&
+    parsed.cadenceSpm !== undefined &&
+    Number.isFinite(rawCadence) &&
+    rawCadence >= 60 &&
+    rawCadence <= 260
+      ? Math.round(rawCadence)
+      : undefined;
+
+  const rawStride = Number(parsed.strideLengthCm);
+  const normalizedStride =
+    parsed.strideLengthCm !== null &&
+    parsed.strideLengthCm !== undefined &&
+    Number.isFinite(rawStride)
+      ? rawStride >= 0.3 && rawStride <= 2.5
+        ? Math.round(rawStride * 100)
+        : Math.round(rawStride)
+      : NaN;
+  const strideLengthCm =
+    Number.isFinite(normalizedStride) && normalizedStride >= 30 && normalizedStride <= 250
+      ? normalizedStride
+      : undefined;
+
   return {
     title: String(
       parsed.title || (surface === 'treadmill' ? 'Correr en cinta' : 'Correr al aire libre')
@@ -328,6 +358,8 @@ Reglas estrictas:
       parsed.maxHeartRate && Number(parsed.maxHeartRate) >= 40
         ? Math.round(Number(parsed.maxHeartRate))
         : undefined,
+    cadenceSpm,
+    strideLengthCm,
     surface,
     isRace: false,
     engine: 'gemini',
@@ -379,12 +411,36 @@ function parseOcrText(rawText: string, fileName: string, warning?: string): Pars
     if (hr >= 70 && hr <= 220) avgHeartRate = hr;
   }
 
+  let cadenceSpm: number | undefined;
+  const cadMatch =
+    text.match(/\b(1\d{2}|2[0-3]\d|[89]\d)\s*(?:pasos\/min|spm)\b/i) ||
+    text.match(/cadencia[^\d]{0,18}(\d{2,3})\b/i);
+  if (cadMatch) {
+    const c = Number(cadMatch[1]);
+    if (c >= 60 && c <= 260) cadenceSpm = Math.round(c);
+  }
+
+  let strideLengthCm: number | undefined;
+  const strideCmMatch =
+    text.match(/zancada[^\d]{0,18}(\d{2,3})\s*cm\b/i) ||
+    text.match(/\b([5-9]\d|1\d{2})\s*cm\b/i);
+  const strideMMatch = text.match(/zancada[^\d]{0,18}(\d[.,]\d{1,2})\s*m\b/i);
+  if (strideCmMatch) {
+    const s = Number(strideCmMatch[1]);
+    if (s >= 30 && s <= 250) strideLengthCm = Math.round(s);
+  } else if (strideMMatch) {
+    const s = Math.round(parseFloat(strideMMatch[1].replace(',', '.')) * 100);
+    if (s >= 30 && s <= 250) strideLengthCm = s;
+  }
+
   return {
     title: surface === 'treadmill' ? 'Correr en cinta' : 'Correr al aire libre',
     date,
     distanceKm: distanceKm > 0 ? distanceKm : 5.0,
     durationSec: durationSec > 0 ? durationSec : 2100,
     avgHeartRate,
+    cadenceSpm,
+    strideLengthCm,
     surface,
     isRace: false,
     engine: 'ocr',

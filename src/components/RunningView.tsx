@@ -5,14 +5,16 @@ import {
   Cell,
   ComposedChart,
   Line,
+  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { Trash2 } from 'lucide-react';
+import { Check, Pencil, Trash2, X } from 'lucide-react';
 import type { PeriodEntry, Run } from '../types';
 import {
+  buildCadenceStrideEvolution,
   buildRunningEvolution,
   formatDuration,
   formatMonthLabel,
@@ -27,6 +29,10 @@ interface RunningViewProps {
   runs: Run[];
   periods: PeriodEntry[];
   onToggleRace: (run: Run) => Promise<void>;
+  onUpdateRunMetrics: (
+    run: Run,
+    patch: { cadenceSpm?: number; strideLengthCm?: number; avgHeartRate?: number }
+  ) => Promise<void>;
   onDeleteRun: (id: string) => Promise<void>;
   onOpenPhotoModal: () => void;
 }
@@ -35,6 +41,7 @@ export const RunningView: React.FC<RunningViewProps> = ({
   runs,
   periods,
   onToggleRace,
+  onUpdateRunMetrics,
   onDeleteRun,
   onOpenPhotoModal,
 }) => {
@@ -43,6 +50,13 @@ export const RunningView: React.FC<RunningViewProps> = ({
   const [chartMonth, setChartMonth] = useState(today.slice(0, 7));
   const [chartYear, setChartYear] = useState(today.slice(0, 4));
   const [filter, setFilter] = useState<'all' | 'races' | 'outdoor' | 'treadmill' | 'period'>('all');
+
+  // Inline quick-edit state for adding/updating cadence, stride & HR on existing runs
+  const [editingRunId, setEditingRunId] = useState<string | null>(null);
+  const [editCadence, setEditCadence] = useState('');
+  const [editStride, setEditStride] = useState('');
+  const [editHr, setEditHr] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const sorted = useMemo(
     () => [...runs].sort((a, b) => b.date.localeCompare(a.date)),
@@ -81,6 +95,26 @@ export const RunningView: React.FC<RunningViewProps> = ({
     [evoData]
   );
 
+  const cadenceStrideData = useMemo(
+    () => buildCadenceStrideEvolution(runs, chartMode, activeMonth, activeYear),
+    [runs, chartMode, activeMonth, activeYear]
+  );
+
+  const periodCadenceStrideAvg = useMemo(() => {
+    const cads = cadenceStrideData
+      .map((d) => d.cadenceSpm)
+      .filter((v): v is number => typeof v === 'number' && v > 0);
+    const strides = cadenceStrideData
+      .map((d) => d.strideLengthCm)
+      .filter((v): v is number => typeof v === 'number' && v > 0);
+    return {
+      avgCadence: cads.length ? Math.round(cads.reduce((a, b) => a + b, 0) / cads.length) : null,
+      avgStride: strides.length
+        ? Math.round(strides.reduce((a, b) => a + b, 0) / strides.length)
+        : null,
+    };
+  }, [cadenceStrideData]);
+
   const shown = useMemo(() => {
     if (filter === 'races') return races;
     if (filter === 'outdoor') return outdoorRuns;
@@ -97,6 +131,51 @@ export const RunningView: React.FC<RunningViewProps> = ({
     const bestPace = sorted.length ? Math.min(...sorted.map((r) => r.paceSecPerKm)) : 0;
     return { totalKm, avgOutPace, bestPace };
   }, [sorted, outdoorRuns]);
+
+  const startEditingRun = (run: Run) => {
+    if (editingRunId === run.id) {
+      setEditingRunId(null);
+      return;
+    }
+    setEditingRunId(run.id);
+    setEditCadence(run.cadenceSpm ? String(run.cadenceSpm) : '');
+    setEditStride(run.strideLengthCm ? String(run.strideLengthCm) : '');
+    setEditHr(run.avgHeartRate ? String(run.avgHeartRate) : '');
+  };
+
+  const handleSaveInlineMetrics = async (run: Run) => {
+    const parsedCad = editCadence.trim() ? Math.round(Number(editCadence)) : undefined;
+    const parsedStride = editStride.trim() ? Math.round(Number(editStride)) : undefined;
+    const parsedHr = editHr.trim() ? Math.round(Number(editHr)) : undefined;
+
+    const validCad =
+      parsedCad !== undefined && Number.isFinite(parsedCad) && parsedCad >= 60 && parsedCad <= 260
+        ? parsedCad
+        : undefined;
+    const validStride =
+      parsedStride !== undefined &&
+      Number.isFinite(parsedStride) &&
+      parsedStride >= 30 &&
+      parsedStride <= 250
+        ? parsedStride
+        : undefined;
+    const validHr =
+      parsedHr !== undefined && Number.isFinite(parsedHr) && parsedHr >= 30 && parsedHr <= 250
+        ? parsedHr
+        : undefined;
+
+    setSavingEdit(true);
+    try {
+      await onUpdateRunMetrics(run, {
+        cadenceSpm: validCad,
+        strideLengthCm: validStride,
+        avgHeartRate: validHr,
+      });
+      setEditingRunId(null);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -132,6 +211,12 @@ export const RunningView: React.FC<RunningViewProps> = ({
                   </span>
                   {r.avgHeartRate && (
                     <span className="text-[#FF66A9] font-bold">♥ {r.avgHeartRate}</span>
+                  )}
+                  {r.cadenceSpm && (
+                    <span className="text-[#7B46F8] font-bold">{r.cadenceSpm} p/m</span>
+                  )}
+                  {r.strideLengthCm && (
+                    <span className="text-[#D95B00] font-bold">{r.strideLengthCm} cm</span>
                   )}
                 </div>
               </div>
@@ -262,6 +347,102 @@ export const RunningView: React.FC<RunningViewProps> = ({
         )}
       </section>
 
+      {/* Cadence & Stride Length Evolution Chart */}
+      <section className="bento-card p-5 space-y-3.5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-extrabold">Evolución de Cadencia y Zancada</h2>
+            <p className="text-xs text-[#6B6A6E]">
+              Cadencia media en pasos/min (morado) y zancada media en cm (rosa)
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {periodCadenceStrideAvg.avgCadence && (
+              <span className="rounded-full bg-[#EDE4FF] text-[#5B21E6] px-2.5 py-1 text-xs font-extrabold">
+                Media {periodCadenceStrideAvg.avgCadence} p/m
+              </span>
+            )}
+            {periodCadenceStrideAvg.avgStride && (
+              <span className="rounded-full bg-[#FFE4F1] text-[#C2186A] px-2.5 py-1 text-xs font-extrabold">
+                Media {periodCadenceStrideAvg.avgStride} cm
+              </span>
+            )}
+          </div>
+        </div>
+
+        {cadenceStrideData.length === 0 ? (
+          <div className="rounded-2xl bg-[#FAF7F2] px-4 py-6 text-center space-y-1.5">
+            <p className="text-xs font-extrabold text-[#161618]">
+              Todavía no hay datos de cadencia ni zancada en este periodo
+            </p>
+            <p className="text-[11px] text-[#6B6A6E]">
+              Al subir una nueva captura de Mi Fitness con <strong>+</strong> la IA los leerá
+              automáticamente, o pulsa el lápiz en cualquier carrera abajo para añadirlos.
+            </p>
+          </div>
+        ) : (
+          <div className="h-52 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart
+                data={cadenceStrideData}
+                margin={{ top: 10, right: 6, left: -14, bottom: 0 }}
+              >
+                <CartesianGrid strokeDasharray="4 4" stroke="rgba(22,22,24,0.08)" />
+                <XAxis dataKey="label" stroke="#6B6A6E" fontSize={11} tickLine={false} />
+                <YAxis
+                  yAxisId="cadence"
+                  stroke="#7B46F8"
+                  fontSize={11}
+                  tickLine={false}
+                  domain={['auto', 'auto']}
+                  tickFormatter={(v) => `${v}`}
+                />
+                <YAxis
+                  yAxisId="stride"
+                  orientation="right"
+                  stroke="#FF66A9"
+                  fontSize={11}
+                  tickLine={false}
+                  domain={['auto', 'auto']}
+                  tickFormatter={(v) => `${v}cm`}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#FFFFFF',
+                    border: '1px solid rgba(22,22,24,0.1)',
+                    borderRadius: '16px',
+                    fontSize: '12px',
+                  }}
+                  formatter={(value: number, name: string) =>
+                    name === 'cadenceSpm'
+                      ? [`${value} pasos/min`, 'Cadencia']
+                      : [`${value} cm`, 'Zancada']
+                  }
+                />
+                <Line
+                  yAxisId="cadence"
+                  type="monotone"
+                  dataKey="cadenceSpm"
+                  stroke="#7B46F8"
+                  strokeWidth={3}
+                  connectNulls
+                  dot={{ r: 4.5, fill: '#7B46F8', stroke: '#FFFFFF', strokeWidth: 2 }}
+                />
+                <Line
+                  yAxisId="stride"
+                  type="monotone"
+                  dataKey="strideLengthCm"
+                  stroke="#FF66A9"
+                  strokeWidth={3}
+                  connectNulls
+                  dot={{ r: 4.5, fill: '#FF66A9', stroke: '#FFFFFF', strokeWidth: 2 }}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </section>
+
       {/* Stats Strip */}
       <div className="grid grid-cols-3 gap-2.5">
         <div className="bento-card p-3.5">
@@ -317,10 +498,11 @@ export const RunningView: React.FC<RunningViewProps> = ({
       <div className="space-y-2">
         {shown.map((r) => {
           const pInfo = getPeriodDayInfo(r.date, periods, today);
+          const isEditing = editingRunId === r.id;
           return (
             <div
               key={r.id}
-              className={`bento-card p-3.5 flex items-center justify-between gap-2 ${
+              className={`bento-card p-3.5 space-y-2.5 ${
                 r.isRace
                   ? 'ring-2 ring-[#FF66A9]'
                   : pInfo.isPeriod
@@ -328,67 +510,158 @@ export const RunningView: React.FC<RunningViewProps> = ({
                     : ''
               }`}
             >
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-sm font-extrabold truncate inline-flex items-center gap-1.5">
-                    {r.isRace ? (
-                      <TrophyIcon size={14} color="#FF66A9" />
-                    ) : (
-                      <RunningNavIcon
-                        className={`h-3.5 w-3.5 ${
-                          r.surface === 'treadmill' ? 'text-[#7B46F8]' : 'text-[#FE8616]'
-                        }`}
-                      />
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-sm font-extrabold truncate inline-flex items-center gap-1.5">
+                      {r.isRace ? (
+                        <TrophyIcon size={14} color="#FF66A9" />
+                      ) : (
+                        <RunningNavIcon
+                          className={`h-3.5 w-3.5 ${
+                            r.surface === 'treadmill' ? 'text-[#7B46F8]' : 'text-[#FE8616]'
+                          }`}
+                        />
+                      )}
+                      {r.title}
+                    </span>
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                        r.surface === 'treadmill'
+                          ? 'bg-[#EDE4FF] text-[#7B46F8]'
+                          : 'bg-[#FFF0DF] text-[#D95B00]'
+                      }`}
+                    >
+                      {r.surface === 'treadmill' ? 'Cinta' : 'Aire libre'}
+                    </span>
+                    {pInfo.isPeriod && (
+                      <span className="shrink-0 rounded-full bg-[#FFE4EC] text-[#BE123C] px-2.5 py-0.5 text-xs font-extrabold inline-flex items-center gap-1">
+                        <DropletBadgeIcon size={11} color="#E11D48" /> Regla · D{pInfo.dayNumber}
+                      </span>
                     )}
-                    {r.title}
-                  </span>
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                      r.surface === 'treadmill'
-                        ? 'bg-[#EDE4FF] text-[#7B46F8]'
-                        : 'bg-[#FFF0DF] text-[#D95B00]'
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-[#6B6A6E]">
+                    <span className="font-semibold">{formatShortDate(r.date)}</span>
+                    <strong className="text-[#161618]">{r.distanceKm} km</strong>
+                    <span className="text-[#7B46F8] font-mono font-bold">
+                      {formatPace(r.paceSecPerKm)} /km
+                    </span>
+                    <span>{formatDuration(r.durationSec)}</span>
+                    {r.avgHeartRate && (
+                      <span className="text-[#FF66A9] font-bold">♥ {r.avgHeartRate}</span>
+                    )}
+                    {r.cadenceSpm && (
+                      <span className="rounded-full bg-[#EDE4FF] text-[#5B21E6] px-2 py-0.5 font-bold">
+                        {r.cadenceSpm} p/m
+                      </span>
+                    )}
+                    {r.strideLengthCm && (
+                      <span className="rounded-full bg-[#FFE4F1] text-[#C2186A] px-2 py-0.5 font-bold">
+                        {r.strideLengthCm} cm
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => startEditingRun(r)}
+                    title="Añadir o editar cadencia, zancada y pulso"
+                    aria-label="Editar cadencia y zancada"
+                    className={`h-9 w-9 rounded-full flex items-center justify-center transition ${
+                      isEditing
+                        ? 'bg-[#7B46F8] text-white'
+                        : 'bg-[#FAF7F2] text-[#6B6A6E] hover:text-[#161618]'
                     }`}
                   >
-                    {r.surface === 'treadmill' ? 'Cinta' : 'Aire libre'}
-                  </span>
-                  {pInfo.isPeriod && (
-                    <span className="shrink-0 rounded-full bg-[#FFE4EC] text-[#BE123C] px-2.5 py-0.5 text-xs font-extrabold inline-flex items-center gap-1">
-                      <DropletBadgeIcon size={11} color="#E11D48" /> Regla · D{pInfo.dayNumber}
-                    </span>
-                  )}
-                </div>
-                <div className="mt-1 flex flex-wrap gap-3 text-xs text-[#6B6A6E]">
-                  <span className="font-semibold">{formatShortDate(r.date)}</span>
-                  <strong className="text-[#161618]">{r.distanceKm} km</strong>
-                  <span className="text-[#7B46F8] font-mono font-bold">
-                    {formatPace(r.paceSecPerKm)} /km
-                  </span>
-                  <span>{formatDuration(r.durationSec)}</span>
-                  {r.avgHeartRate && (
-                    <span className="text-[#FF66A9] font-bold">♥ {r.avgHeartRate}</span>
-                  )}
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleRace(r)}
+                    title="Marcar o desmarcar como carrera oficial"
+                    className={`h-9 w-9 rounded-full flex items-center justify-center ${
+                      r.isRace ? 'bg-[#FF66A9]' : 'bg-[#FAF7F2]'
+                    }`}
+                  >
+                    <TrophyIcon size={15} color={r.isRace ? '#FFFFFF' : '#6B6A6E'} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteRun(r.id)}
+                    className="h-9 w-9 rounded-full bg-[#FAF7F2] hover:bg-red-50 text-[#6B6A6E] hover:text-red-500 flex items-center justify-center"
+                    aria-label="Eliminar carrera"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onToggleRace(r)}
-                  title="Marcar o desmarcar como carrera oficial"
-                  className={`h-9 w-9 rounded-full flex items-center justify-center ${
-                    r.isRace ? 'bg-[#FF66A9]' : 'bg-[#FAF7F2]'
-                  }`}
-                >
-                  <TrophyIcon size={15} color={r.isRace ? '#FFFFFF' : '#6B6A6E'} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDeleteRun(r.id)}
-                  className="h-9 w-9 rounded-full bg-[#FAF7F2] hover:bg-red-50 text-[#6B6A6E] hover:text-red-500 flex items-center justify-center"
-                  aria-label="Eliminar carrera"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
+
+              {isEditing && (
+                <div className="rounded-2xl bg-[#FAF7F2] p-3 border border-[#161618]/8 space-y-2.5">
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#6B6A6E] mb-1">
+                        Cadencia (p/m)
+                      </label>
+                      <input
+                        type="number"
+                        min="60"
+                        max="260"
+                        value={editCadence}
+                        onChange={(e) => setEditCadence(e.target.value)}
+                        placeholder="Ej. 156"
+                        className="w-full rounded-xl bg-white border border-[#161618]/10 px-2.5 py-1.5 text-xs font-extrabold text-center"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#6B6A6E] mb-1">
+                        Zancada (cm)
+                      </label>
+                      <input
+                        type="number"
+                        min="30"
+                        max="250"
+                        value={editStride}
+                        onChange={(e) => setEditStride(e.target.value)}
+                        placeholder="Ej. 92"
+                        className="w-full rounded-xl bg-white border border-[#161618]/10 px-2.5 py-1.5 text-xs font-extrabold text-center"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#6B6A6E] mb-1">
+                        FC media
+                      </label>
+                      <input
+                        type="number"
+                        min="30"
+                        max="250"
+                        value={editHr}
+                        onChange={(e) => setEditHr(e.target.value)}
+                        placeholder="Ej. 145"
+                        className="w-full rounded-xl bg-white border border-[#161618]/10 px-2.5 py-1.5 text-xs font-extrabold text-center"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingRunId(null)}
+                      className="rounded-full bg-white border border-[#161618]/10 px-3 py-1.5 text-xs font-bold text-[#6B6A6E] inline-flex items-center gap-1"
+                    >
+                      <X className="h-3.5 w-3.5" /> Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveInlineMetrics(r)}
+                      disabled={savingEdit}
+                      className="rounded-full bg-[#161618] text-[#D9FB5F] px-3.5 py-1.5 text-xs font-extrabold inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <Check className="h-3.5 w-3.5" /> {savingEdit ? 'Guardando...' : 'Guardar'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           );
         })}
