@@ -1,0 +1,18 @@
+{
+  "name": "CarolGym · Gym, Running & Peso",
+  "short_name": "CarolGym",
+  "description": "Tus 2 rutinas de gimnasio con progresión de cargas, running desde capturas y evolución de peso.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#FAF7F2",
+  "theme_color": "#FAF7F2",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
