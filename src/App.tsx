@@ -872,10 +872,14 @@ export default function App() {
         </div>
       )}
 
-      {/* Mi Fitness Screenshot Upload & OCR Modal */}
+      {/* Mi Fitness Screenshot Upload & Gemini AI Modal */}
       <PhotoRunModal
         open={photoModalOpen}
         geminiApiKey={userSettings?.geminiApiKey}
+        onSaveGeminiKey={async (key) => {
+          await handleSaveSettings({ geminiApiKey: key });
+          showToast('success', '✨ IA Gemini activada para leer tus capturas.');
+        }}
         onClose={() => setPhotoModalOpen(false)}
         onSaveRun={handleSaveRun}
       />

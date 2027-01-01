@@ -12,27 +12,61 @@ export interface ParsedRunDraft {
   surface: RunSurface;
   isRace: boolean;
   engine: 'gemini' | 'ocr';
+  warning?: string;
   rawSnippet?: string;
 }
 
-function fileToBase64(file: File): Promise<{ base64: string; mimeType: string }> {
+// Resize & gently crop very tall scrolling Mi Fitness screenshots so Gemini receives razor-sharp text fast
+function prepareImageForGemini(file: File): Promise<{ base64: string; mimeType: string }> {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || '');
-      const [header, base64] = result.split(',');
-      const mimeMatch = header.match(/data:(.*?);base64/);
-      resolve({
-        base64: base64 || '',
-        mimeType: mimeMatch?.[1] || file.type || 'image/jpeg',
-      });
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const isLongScreenshot = img.height > img.width * 3.0;
+      const cropHeight = isLongScreenshot
+        ? Math.min(img.height, Math.round(img.width * 3.2))
+        : img.height;
+      const maxWidth = 1280;
+      const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(cropHeight * scale);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Canvas no disponible'));
+        return;
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, img.width, cropHeight, 0, 0, canvas.width, canvas.height);
+
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+      const [, base64] = dataUrl.split(',');
+      resolve({ base64: base64 || '', mimeType: 'image/jpeg' });
     };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      // Fallback: raw file bytes
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || '');
+        const [header, base64] = result.split(',');
+        const mimeMatch = header.match(/data:(.*?);base64/);
+        resolve({
+          base64: base64 || '',
+          mimeType: mimeMatch?.[1] || file.type || 'image/jpeg',
+        });
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    };
+    img.src = url;
   });
 }
 
-// Crop top summary card of long Mi Fitness scrolling screenshots and upscale for crisp OCR
+// Crop top summary card of long Mi Fitness scrolling screenshots and upscale for crisp local OCR fallback
 function preprocessForOcr(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -40,7 +74,9 @@ function preprocessForOcr(file: File): Promise<string> {
     img.onload = () => {
       URL.revokeObjectURL(url);
       const isLongScreenshot = img.height > img.width * 2.5;
-      const cropHeight = isLongScreenshot ? Math.min(img.height, Math.round(img.width * 2.7)) : img.height;
+      const cropHeight = isLongScreenshot
+        ? Math.min(img.height, Math.round(img.width * 2.7))
+        : img.height;
       const scale = Math.min(3, Math.max(1.5, 900 / img.width));
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(img.width * scale);
@@ -53,7 +89,6 @@ function preprocessForOcr(file: File): Promise<string> {
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(img, 0, 0, img.width, cropHeight, 0, 0, canvas.width, canvas.height);
 
-      // Boost contrast and invert dark Mi Fitness background so Tesseract reads white text cleanly
       const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const d = imgData.data;
       let darkPixels = 0;
@@ -65,7 +100,6 @@ function preprocessForOcr(file: File): Promise<string> {
       for (let i = 0; i < d.length; i += 4) {
         let gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
         if (isDarkBg) gray = 255 - gray;
-        // Gentle contrast stretch
         gray = Math.max(0, Math.min(255, (gray - 128) * 1.45 + 128));
         d[i] = d[i + 1] = d[i + 2] = gray;
       }
@@ -80,39 +114,23 @@ function preprocessForOcr(file: File): Promise<string> {
   });
 }
 
-async function parseWithGemini(file: File, apiKey: string): Promise<ParsedRunDraft> {
-  const { base64, mimeType } = await fileToBase64(file);
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+async function callGeminiModel(
+  model: string,
+  apiKey: string,
+  prompt: string,
+  base64: string,
+  mimeType: string
+): Promise<Response> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
     apiKey.trim()
   )}`;
-
-  const prompt = `Lee esta captura de pantalla de un entreno de running (Mi Fitness / Strava / Apple Salud).
-Devuelve SOLO un JSON válido sin texto extra ni bloques markdown con este formato exacto:
-{
-  "title": "string corto en español (ej: Aire libre o Correr en cinta)",
-  "date": "YYYY-MM-DD",
-  "distanceKm": 5.02,
-  "durationSec": 2424,
-  "avgHeartRate": 144,
-  "maxHeartRate": 158,
-  "surface": "outdoor" | "treadmill"
-}
-Reglas:
-- Si pone "Correr en cinta" o "cinta", surface="treadmill", si no "outdoor".
-- Convierte comas decimales (ej. 5,48 km -> 5.48).
-- Convierte duración HH:MM:SS o MM:SS a segundos totales (durationSec).
-- Si no aparece FC media o máx, pon null.`;
-
-  const res = await fetch(endpoint, {
+  return fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [
         {
-          parts: [
-            { text: prompt },
-            { inline_data: { mime_type: mimeType, data: base64 } },
-          ],
+          parts: [{ text: prompt }, { inline_data: { mime_type: mimeType, data: base64 } }],
         },
       ],
       generationConfig: {
@@ -121,12 +139,67 @@ Reglas:
       },
     }),
   });
+}
 
-  if (!res.ok) {
-    throw new Error(`Gemini (${res.status})`);
+async function parseWithGemini(file: File, apiKey: string): Promise<ParsedRunDraft> {
+  const { base64, mimeType } = await prepareImageForGemini(file);
+  const today = todayIso();
+
+  const prompt = `Eres un lector experto de capturas de pantalla de entrenos de running (especialmente Mi Fitness de Xiaomi en español/catalán, Apple Salud, Garmin o relojes deportivos).
+Hoy es ${today}. Analiza la imagen y devuelve SOLO un JSON válido (sin texto extra ni markdown) con este esquema exacto:
+{
+  "title": "string corto en español (ej: Correr al aire libre, Correr en cinta, o el nombre si aparece)",
+  "date": "YYYY-MM-DD",
+  "distanceKm": 5.02,
+  "durationSec": 2424,
+  "avgHeartRate": 144,
+  "maxHeartRate": 158,
+  "surface": "outdoor" | "treadmill"
+}
+Reglas estrictas:
+- Si aparece "Correr en cinta", "cinta" o "treadmill", surface="treadmill"; en otro caso "outdoor".
+- Convierte comas decimales europeas a punto (ej. "5,48 km" -> 5.48).
+- Convierte la duración total (ej. "00:36:14" o "36:14") a segundos totales enteros (durationSec = 2174). Si solo aparece ritmo medio y km, calcula durationSec = round(ritmoSegPorKm * distanceKm).
+- Lee la fecha exacta de la captura (ej. "2026/12/29", "29/12/2026", "29 dic"). Si no aparece año, usa el año más reciente coherente con hoy (${today}). Si no se ve ninguna fecha, usa "${today}".
+- Lee la frecuencia cardíaca media (LPM/ppm/bpm) en avgHeartRate y la máxima en maxHeartRate; si no aparecen, pon null.`;
+
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  let lastStatus = 0;
+  let lastErrMsg = '';
+  let data: unknown = null;
+
+  for (const model of models) {
+    const res = await callGeminiModel(model, apiKey, prompt, base64, mimeType);
+    if (res.ok) {
+      data = await res.json();
+      break;
+    }
+    lastStatus = res.status;
+    try {
+      const errJson = await res.json();
+      lastErrMsg = errJson?.error?.message || '';
+    } catch {
+      lastErrMsg = '';
+    }
+    // Don't retry another model on invalid API key (400/401/403)
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      break;
+    }
   }
-  const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+
+  if (!data) {
+    if (lastStatus === 400 || lastStatus === 401 || lastStatus === 403) {
+      throw new Error('INVALID_KEY');
+    }
+    if (lastStatus === 429) {
+      throw new Error('QUOTA_LIMIT');
+    }
+    throw new Error(`GEMINI_ERR:${lastStatus}:${lastErrMsg}`);
+  }
+
+  const text =
+    (data as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> })
+      ?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   const jsonMatch = text.match(/\{[\s\S]*\}/);
   const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : text);
 
@@ -135,14 +208,12 @@ Reglas:
   const durationSec = Math.round(Number(parsed.durationSec || 0));
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.date || ''))
     ? String(parsed.date)
-    : todayIso();
+    : today;
 
   return {
-    title:
-      String(parsed.title || (surface === 'treadmill' ? 'Correr en cinta' : 'Correr al aire libre')).slice(
-        0,
-        140
-      ),
+    title: String(
+      parsed.title || (surface === 'treadmill' ? 'Correr en cinta' : 'Correr al aire libre')
+    ).slice(0, 140),
     date,
     distanceKm: distanceKm > 0 ? distanceKm : 5,
     durationSec: durationSec > 0 ? durationSec : 1800,
@@ -160,15 +231,13 @@ Reglas:
   };
 }
 
-function parseOcrText(rawText: string, fileName: string): ParsedRunDraft {
+function parseOcrText(rawText: string, fileName: string, warning?: string): ParsedRunDraft {
   const text = rawText.replace(/\r/g, '\n');
   const lower = `${text} ${fileName}`.toLowerCase();
 
-  const surface: RunSurface = lower.includes('cinta') || lower.includes('treadmill')
-    ? 'treadmill'
-    : 'outdoor';
+  const surface: RunSurface =
+    lower.includes('cinta') || lower.includes('treadmill') ? 'treadmill' : 'outdoor';
 
-  // Date: YYYY/MM/DD or YYYY-MM-DD or DD/MM/YYYY
   let date = todayIso();
   const ymd = text.match(/\b(20\d{2})[/-](\d{1,2})[/-](\d{1,2})\b/);
   const dmy = text.match(/\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b/);
@@ -178,7 +247,6 @@ function parseOcrText(rawText: string, fileName: string): ParsedRunDraft {
     date = `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
   }
 
-  // Distance: e.g. "5,48 km" or "8,01km" or "2,5 km"
   let distanceKm = 0;
   const distMatches = [...text.matchAll(/\b(\d{1,2}(?:[.,]\d{1,2})?)\s*km\b/gi)];
   for (const m of distMatches) {
@@ -189,13 +257,11 @@ function parseOcrText(rawText: string, fileName: string): ParsedRunDraft {
     }
   }
 
-  // Duration: HH:MM:SS (e.g. 00:47:11)
   let durationSec = 0;
   const hms = text.match(/\b(\d{1,2}):([0-5]\d):([0-5]\d)\b/);
   if (hms) {
     durationSec = Number(hms[1]) * 3600 + Number(hms[2]) * 60 + Number(hms[3]);
   } else {
-    // Fallback pace M'SS" * distanceKm
     const paceMatch = text.match(/\b(\d{1,2})['’](\d{2})["”]?/);
     if (paceMatch && distanceKm > 0) {
       const paceSec = Number(paceMatch[1]) * 60 + Number(paceMatch[2]);
@@ -203,9 +269,8 @@ function parseOcrText(rawText: string, fileName: string): ParsedRunDraft {
     }
   }
 
-  // Heart rate: e.g. "145 LPM" or "145 bpm"
   let avgHeartRate: number | undefined;
-  const hrMatch = text.match(/\b(1\d{2}|[89]\d)\s*(?:lpm|bpm)\b/i);
+  const hrMatch = text.match(/\b(1\d{2}|[89]\d)\s*(?:lpm|bpm|ppm)\b/i);
   if (hrMatch) {
     const hr = Number(hrMatch[1]);
     if (hr >= 70 && hr <= 220) avgHeartRate = hr;
@@ -220,6 +285,7 @@ function parseOcrText(rawText: string, fileName: string): ParsedRunDraft {
     surface,
     isRace: false,
     engine: 'ocr',
+    warning,
     rawSnippet: text.trim().slice(0, 180),
   };
 }
@@ -228,11 +294,22 @@ export async function parseRunningScreenshot(
   file: File,
   geminiApiKey?: string
 ): Promise<ParsedRunDraft> {
+  let geminiWarning: string | undefined;
+
   if (geminiApiKey && geminiApiKey.trim().length > 10) {
     try {
       return await parseWithGemini(file, geminiApiKey);
-    } catch {
-      // Fall back transparently to local browser OCR
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'INVALID_KEY') {
+        geminiWarning =
+          'La clave de IA Gemini no parece válida. Revísala arriba o vuelve a copiarla desde AI Studio.';
+      } else if (msg === 'QUOTA_LIMIT') {
+        geminiWarning =
+          'Has alcanzado el límite momentáneo de la clave gratuita de IA; se usó OCR local como respaldo.';
+      } else {
+        geminiWarning = 'No se pudo conectar con IA Gemini en este momento; se usó OCR local.';
+      }
     }
   }
 
@@ -240,7 +317,7 @@ export async function parseRunningScreenshot(
   const worker = await createWorker('spa');
   try {
     const { data } = await worker.recognize(processedDataUrl);
-    return parseOcrText(data.text || '', file.name);
+    return parseOcrText(data.text || '', file.name, geminiWarning);
   } finally {
     await worker.terminate();
   }

@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ExternalLink, Sparkles } from 'lucide-react';
 import type { Run, RunSurface } from '../types';
 import { formatPace, todayIso } from '../utils/metrics';
 import { parseRunningScreenshot, type ParsedRunDraft } from '../utils/photoParser';
@@ -7,6 +8,7 @@ import { CameraPhotoIcon, TrophyIcon } from './Icons';
 interface PhotoRunModalProps {
   open: boolean;
   geminiApiKey?: string;
+  onSaveGeminiKey: (key: string) => Promise<void>;
   onClose: () => void;
   onSaveRun: (run: Omit<Run, 'id' | 'ownerId' | 'createdAt'>) => Promise<void>;
 }
@@ -14,15 +16,23 @@ interface PhotoRunModalProps {
 export const PhotoRunModal: React.FC<PhotoRunModalProps> = ({
   open,
   geminiApiKey,
+  onSaveGeminiKey,
   onClose,
   onSaveRun,
 }) => {
   const fileRef = useRef<HTMLInputElement>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [engineUsed, setEngineUsed] = useState<'gemini' | 'ocr' | null>(null);
+
+  // Inline 1-time Gemini AI key setup (no Settings page needed)
+  const hasAiKey = Boolean(geminiApiKey && geminiApiKey.trim().length > 10);
+  const [editingKey, setEditingKey] = useState(false);
+  const [keyInput, setKeyInput] = useState(geminiApiKey || '');
+  const [savingKey, setSavingKey] = useState(false);
 
   const [title, setTitle] = useState('Correr al aire libre');
   const [date, setDate] = useState(todayIso());
@@ -33,6 +43,10 @@ export const PhotoRunModal: React.FC<PhotoRunModalProps> = ({
   const [surface, setSurface] = useState<RunSurface>('outdoor');
   const [isRace, setIsRace] = useState(false);
   const [source, setSource] = useState<'photo' | 'manual'>('photo');
+
+  useEffect(() => {
+    setKeyInput(geminiApiKey || '');
+  }, [geminiApiKey]);
 
   if (!open) return null;
 
@@ -46,29 +60,50 @@ export const PhotoRunModal: React.FC<PhotoRunModalProps> = ({
     setSurface(draft.surface);
     setIsRace(draft.isRace);
     setEngineUsed(draft.engine);
+    setScanError(draft.warning || null);
     setSource('photo');
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setPreviewUrl(URL.createObjectURL(file));
+  const scanFile = async (file: File, keyOverride?: string) => {
     setScanning(true);
     setScanError(null);
     setEngineUsed(null);
-
     try {
-      const draft = await parseRunningScreenshot(file, geminiApiKey);
+      const draft = await parseRunningScreenshot(file, keyOverride ?? geminiApiKey);
       applyDraft(draft);
-    } catch (err) {
+    } catch {
       setScanError(
         'No se pudo leer automáticamente la imagen, pero puedes completar los datos aquí abajo.'
       );
       setSource('manual');
     } finally {
       setScanning(false);
-      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setSelectedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
+    await scanFile(file);
+    if (fileRef.current) fileRef.current.value = '';
+  };
+
+  const handleActivateAi = async () => {
+    const trimmed = keyInput.trim().slice(0, 120);
+    if (!trimmed) return;
+    setSavingKey(true);
+    try {
+      await onSaveGeminiKey(trimmed);
+      setEditingKey(false);
+      // If user already picked a screenshot in this modal, immediately re-scan it with AI!
+      if (selectedFile) {
+        await scanFile(selectedFile, trimmed);
+      }
+    } finally {
+      setSavingKey(false);
     }
   };
 
@@ -94,6 +129,7 @@ export const PhotoRunModal: React.FC<PhotoRunModalProps> = ({
       });
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       setPreviewUrl(null);
+      setSelectedFile(null);
       onClose();
     } finally {
       setSaving(false);
@@ -102,7 +138,7 @@ export const PhotoRunModal: React.FC<PhotoRunModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-t-[30px] sm:rounded-[30px] bg-[#FAF7F2] border border-[#161618]/10 p-5 space-y-4 shadow-2xl">
+      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-t-[30px] sm:rounded-[30px] bg-[#FAF7F2] border border-[#161618]/10 p-5 space-y-4 shadow-2xl">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-base font-black text-[#161618]">Subir entreno de running</h3>
@@ -119,6 +155,70 @@ export const PhotoRunModal: React.FC<PhotoRunModalProps> = ({
           </button>
         </div>
 
+        {/* Inline Gemini AI Activation Card (1-time setup, zero Settings page needed) */}
+        {hasAiKey && !editingKey ? (
+          <div className="rounded-2xl bg-[#EDE4FF] border border-[#7B46F8]/20 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+            <span className="font-extrabold text-[#5B21E6] inline-flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5" /> Lectura con IA Gemini activa
+            </span>
+            <button
+              type="button"
+              onClick={() => setEditingKey(true)}
+              className="text-[11px] font-bold text-[#5B21E6] underline"
+            >
+              Cambiar clave
+            </button>
+          </div>
+        ) : (
+          <div className="rounded-[22px] bg-[#161618] text-white p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-[#D9FB5F] inline-flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5" /> Lectura exacta con IA (100 % gratis)
+              </span>
+              {hasAiKey && (
+                <button
+                  type="button"
+                  onClick={() => setEditingKey(false)}
+                  className="text-[11px] text-white/70 font-bold"
+                >
+                  Cerrar
+                </button>
+              )}
+            </div>
+            <p className="text-[11px] text-white/80 leading-relaxed">
+              Actívalo <strong>una sola vez</strong> para leer capturas de Mi Fitness con precisión
+              total: entra con Google en{' '}
+              <a
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#D9FB5F] underline font-bold inline-flex items-center gap-0.5"
+              >
+                Google AI Studio <ExternalLink className="h-3 w-3" />
+              </a>
+              , pulsa <strong>Crear clave de API</strong> (sin tarjeta) y pégala aquí:
+            </p>
+            <div className="flex gap-2">
+              <input
+                type="password"
+                value={keyInput}
+                onChange={(e) => setKeyInput(e.target.value)}
+                maxLength={120}
+                placeholder="Pega tu clave AIza..."
+                className="flex-1 rounded-full bg-white/10 border border-white/15 px-3.5 py-2 text-xs font-bold text-white placeholder:text-white/45"
+              />
+              <button
+                type="button"
+                onClick={handleActivateAi}
+                disabled={savingKey || keyInput.trim().length < 10}
+                className="rounded-full bg-[#D9FB5F] text-[#161618] px-3.5 py-2 text-xs font-black shrink-0 disabled:opacity-45"
+              >
+                {savingKey ? '...' : 'Activar IA'}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Photo Picker Box */}
         <button
           type="button"
@@ -128,7 +228,9 @@ export const PhotoRunModal: React.FC<PhotoRunModalProps> = ({
         >
           <CameraPhotoIcon size={20} color="#FFFFFF" />
           {scanning
-            ? 'Leyendo captura de Mi Fitness...'
+            ? hasAiKey
+              ? 'Leyendo captura con IA Gemini...'
+              : 'Leyendo captura de Mi Fitness...'
             : previewUrl
               ? 'Cambiar foto de Mi Fitness'
               : 'Elegir foto de Mi Fitness'}
@@ -150,11 +252,15 @@ export const PhotoRunModal: React.FC<PhotoRunModalProps> = ({
             />
             <div className="min-w-0 text-xs">
               {scanning ? (
-                <p className="font-extrabold text-[#7B46F8]">Extrayendo km, tiempo, fecha y pulso...</p>
+                <p className="font-extrabold text-[#7B46F8]">
+                  {hasAiKey
+                    ? 'IA Gemini leyendo km, tiempo, fecha y pulso...'
+                    : 'Extrayendo km, tiempo, fecha y pulso...'}
+                </p>
               ) : engineUsed ? (
                 <>
                   <p className="font-extrabold text-[#161618]">
-                    Captura leída ({engineUsed === 'gemini' ? 'IA Gemini' : 'OCR local'})
+                    {engineUsed === 'gemini' ? '✨ Leído con IA Gemini' : 'Leído con OCR local'}
                   </p>
                   <p className="text-[#6B6A6E] mt-0.5">
                     Comprueba los números abajo y pulsa Guardar.
