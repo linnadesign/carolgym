@@ -16,18 +16,18 @@ export interface ParsedRunDraft {
   rawSnippet?: string;
 }
 
-// Resize & gently crop very tall scrolling Mi Fitness screenshots so Gemini receives razor-sharp text fast
+// Resize & gently crop tall scrolling Mi Fitness screenshots so Safari/iOS uploads stay lightweight (~120 KB) and crisp
 function prepareImageForGemini(file: File): Promise<{ base64: string; mimeType: string }> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = () => {
       URL.revokeObjectURL(url);
-      const isLongScreenshot = img.height > img.width * 3.0;
+      const isLongScreenshot = img.height > img.width * 2.5;
       const cropHeight = isLongScreenshot
-        ? Math.min(img.height, Math.round(img.width * 3.2))
+        ? Math.min(img.height, Math.round(img.width * 2.6))
         : img.height;
-      const maxWidth = 1280;
+      const maxWidth = 960;
       const scale = img.width > maxWidth ? maxWidth / img.width : 1;
 
       const canvas = document.createElement('canvas');
@@ -42,13 +42,12 @@ function prepareImageForGemini(file: File): Promise<{ base64: string; mimeType: 
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, 0, 0, img.width, cropHeight, 0, 0, canvas.width, canvas.height);
 
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
       const [, base64] = dataUrl.split(',');
       resolve({ base64: base64 || '', mimeType: 'image/jpeg' });
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      // Fallback: raw file bytes
       const reader = new FileReader();
       reader.onload = () => {
         const result = String(reader.result || '');
@@ -125,27 +124,48 @@ async function callGeminiModel(
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     cleanModel
   )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+  const body = JSON.stringify({
+    contents: [
+      {
+        parts: [{ text: prompt }, { inlineData: { mimeType, data: base64 } }],
+      },
+    ],
+    generationConfig: {
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+    },
+  });
+
+  // Use CORS-safelisted text/plain first so Safari/iOS skips the failing OPTIONS preflight!
+  try {
+    const simpleRes = await fetch(endpoint, {
+      method: 'POST',
+      mode: 'cors',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body,
+    });
+    if (simpleRes.status !== 415) {
+      return simpleRes;
+    }
+  } catch {
+    // Fall through to standard application/json request below
+  }
+
   return fetch(endpoint, {
     method: 'POST',
+    mode: 'cors',
+    credentials: 'omit',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [{ text: prompt }, { inlineData: { mimeType, data: base64 } }],
-        },
-      ],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-      },
-    }),
+    body,
   });
 }
 
 async function discoverAvailableGeminiModels(apiKey: string): Promise<string[]> {
   try {
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey.trim())}`
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey.trim())}`,
+      { mode: 'cors', credentials: 'omit' }
     );
     if (!res.ok) return [];
     const json = (await res.json()) as {
@@ -164,14 +184,13 @@ async function discoverAvailableGeminiModels(apiKey: string): Promise<string[]> 
           !name.includes('audio')
       );
 
-    // Prefer fast/free flash-lite and flash models first
     candidates.sort((a, b) => {
       const score = (n: string) =>
         n.includes('flash-lite')
           ? 0
           : n.includes('flash')
             ? 1
-            : n.includes('hydrogen') || n.includes('helium')
+            : n.includes('helium') || n.includes('hydrogen')
               ? 2
               : 3;
       return score(a) - score(b);
@@ -206,6 +225,7 @@ Reglas estrictas:
 
   const preferredModels = [
     'gemini-3.5-flash-lite',
+    'gemini-helium',
     'gemini-3.8-flash',
     'gemini-3.6-flash',
     'gemini-3.1-flash-lite',
@@ -222,20 +242,24 @@ Reglas estrictas:
     for (const model of list) {
       if (tried.has(model)) continue;
       tried.add(model);
-      const res = await callGeminiModel(model, apiKey, prompt, base64, mimeType);
-      if (res.ok) {
-        data = await res.json();
-        return;
-      }
-      lastStatus = res.status;
       try {
-        const errJson = await res.json();
-        lastErrMsg = errJson?.error?.message || '';
-      } catch {
-        lastErrMsg = '';
-      }
-      if (res.status === 401 || res.status === 403) {
-        return;
+        const res = await callGeminiModel(model, apiKey, prompt, base64, mimeType);
+        if (res.ok) {
+          data = await res.json();
+          return;
+        }
+        lastStatus = res.status;
+        try {
+          const errJson = await res.json();
+          lastErrMsg = errJson?.error?.message || '';
+        } catch {
+          lastErrMsg = '';
+        }
+        if (res.status === 401 || res.status === 403) {
+          return;
+        }
+      } catch (netErr) {
+        lastErrMsg = netErr instanceof Error ? netErr.message : 'network error';
       }
     }
   };
